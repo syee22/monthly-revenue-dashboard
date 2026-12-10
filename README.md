@@ -6,7 +6,7 @@
 
 ```bash
 pip install -r requirements.txt
-streamlit run app_sales.py
+streamlit run app.py
 ```
 
 브라우저가 열리면 왼쪽 사이드바에서 월간 엑셀 파일을 업로드합니다.
@@ -24,7 +24,7 @@ python make_sample_data.py   # sample_data.xlsx 생성
 | 8~12월 | FC1, FC3 | ACHI % (FC1), ACHI % (FC3) |
 
 - FC3의 1~7월 값은 ACT와 같습니다. 그래서 8월 이후 YTD의 FC3 대비 차이는 8월부터 쌓인 차이입니다.
-- 기준 월은 `app_sales.py`의 `FC3_START_MONTH = 8`에서 바꿉니다.
+- 기준 월은 `app.py`의 `FC3_START_MONTH = 8`에서 바꿉니다.
 - FC 이름의 연도(예: `26 FC1`)는 선택한 연도에서 자동으로 만듭니다.
 
 ## 입력 데이터 형식
