@@ -4,5 +4,6 @@ numpy>=1.24
 plotly>=5.18
 openpyxl>=3.1          # .xlsx 읽기
 xlrd>=2.0.1            # .xls 읽기
+pyxlsb>=1.0.10          # .xlsb 읽기
 xlsxwriter>=3.1        # 엑셀 내보내기
 jinja2>=3.1            # pandas Styler (표 렌더링)
