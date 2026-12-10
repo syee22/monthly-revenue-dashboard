@@ -247,7 +247,8 @@ def post_process_html_styles(html_str):
 
 @st.cache_data
 def load_and_preprocess(file):
-    xl = pd.ExcelFile(file)
+    name = getattr(file, 'name', '').lower()
+    xl = pd.ExcelFile(file, engine='pyxlsb') if name.endswith('.xlsb') else pd.ExcelFile(file)
     sheets = xl.sheet_names
     df = pd.read_excel(xl, sheet_name=sheets[0], header=4).iloc[:, :26]
     df.columns = ['Year', 'Month', 'Desc.', 'Date', 'STP', 'Customer', 'LK No.', "Q'ty",
@@ -1076,7 +1077,7 @@ def to_interactive_frame(df):
 # 6. 메인: 매출 보고서
 # ==========================================
 st.title("📊 매출 보고서 (Monthly Report)")
-uploaded_file = st.sidebar.file_uploader("월간 회의용 엑셀 데이터를 업로드하세요.", type=['xlsx', 'xls'], key="sales_uploader")
+uploaded_file = st.sidebar.file_uploader("월간 회의용 엑셀 데이터를 업로드하세요.", type=['xlsx', 'xlsm', 'xlsb', 'xls'], key="sales_uploader")
 
 if uploaded_file:
     raw_df = load_and_preprocess(uploaded_file)
