@@ -1,6 +1,8 @@
-streamlit
-pandas
-numpy
-plotly
-xlsxwriter
-openpyxl
+streamlit>=1.35        # 차트 클릭 드릴다운(on_select) 지원 버전
+pandas>=2.0
+numpy>=1.24
+plotly>=5.18
+openpyxl>=3.1          # .xlsx 읽기
+xlrd>=2.0.1            # .xls 읽기
+xlsxwriter>=3.1        # 엑셀 내보내기
+jinja2>=3.1            # pandas Styler (표 렌더링)
