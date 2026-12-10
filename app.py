@@ -41,6 +41,7 @@ div[data-testid="stForm"] { margin-top: 0rem !important; margin-bottom: 0.4rem !
 .report-table tr.total-row-gm th, .report-table tr.total-row-gm td { background-color: #e6e6e6 !important; color: #002060 !important; font-weight: bold !important; border-top: 2px solid #8ea9db !important; border-bottom: 2px solid #8ea9db !important; }
 .report-table tr.total-row-direct th, .report-table tr.total-row-direct td { background-color: #99caff !important; color: #002060 !important; font-weight: bold !important; border-top: 2px solid #8ea9db !important; border-bottom: 2px solid #8ea9db !important; }
 .report-table tr.total-row-comm th, .report-table tr.total-row-comm td { background-color: #d0d0d0 !important; color: #002060 !important; font-weight: bold !important; border-top: 2px solid #8ea9db !important; border-bottom: 2px solid #8ea9db !important; }
+.report-table thead th .act-hdr { color: #FFFF00 !important; }
 .report-table tr.total-row-exrate th, .report-table tr.total-row-exrate td { background-color: #e2efda !important; color: #002060 !important; font-weight: bold !important; border-top: 2px solid #8ea9db !important; border-bottom: 2px solid #8ea9db !important; }
 .report-table.biz-table .row_heading { text-align: center !important; padding-left: 4px !important; padding-right: 4px !important; }
 .report-table th.level2, .report-table th.level3, .report-table.biz-table th.level2, .report-table.biz-table th.level3 { 
@@ -88,7 +89,7 @@ def get_dynamic_highlight_css(table_id, df, highlight_phase):
                 act_col_idx = i
                 
     if start_col == -1: return ""
-    
+
     num_indices = df.index.nlevels
     target_th_row0 = num_indices + level0_cols.index(highlight_phase) + 1
     target_th_row1_start = start_col + 1
@@ -104,9 +105,12 @@ def get_dynamic_highlight_css(table_id, df, highlight_phase):
     css += f"#{table_id} tbody td:nth-of-type({td_end}) {{ border-right: 5px solid #c00000 !important; }}\n"
     css += f"#{table_id} tbody tr:last-child td:nth-of-type(n+{td_start}):nth-of-type(-n+{td_end}) {{ border-bottom: 5px solid #c00000 !important; }}\n"
     
-    if act_col_idx != -1:
-        css += f"#{table_id} thead tr:nth-child(2) th:nth-child({act_col_idx + 1}) {{ color: #FFFF00 !important; }}\n"
-        
+    # [수정] 현재 구간뿐 아니라 모든 구간(전월·당월·YTD·연간)의 ACT 머리글을 노란색으로
+    #  (인라인 span 스타일이 배포 환경에서 빠져도 적용되도록 <style> 규칙으로 지정)
+    for i, col in enumerate(cols):
+        if (isinstance(col, tuple) and len(col) > 1 and col[1] == 'ACT') or str(col) == 'ACT':
+            css += f"#{table_id} thead tr:nth-child(2) th:nth-child({i + 1}), #{table_id} thead tr:nth-child(2) th:nth-child({i + 1}) * {{ color: #FFFF00 !important; }}\n"
+
     css += f"</style>"
     return css
 
@@ -218,7 +222,7 @@ def optimize_html_headers(html_str, df):
         new_thead = f"<thead>\n<tr>{''.join(ths0)}</tr>\n<tr>{''.join(ths1)}</tr>\n</thead>"
         modified_html = html_str[:thead_start] + new_thead + html_str[thead_end+8:]
         
-        modified_html = re.sub(r'(<th[^>]*>)\s*ACT\s*(</th>)', r'\1<span style="color: #FFFF00 !important;">ACT</span>\2', modified_html, flags=re.IGNORECASE)
+        modified_html = re.sub(r'(<th[^>]*>)\s*ACT\s*(</th>)', r'\1<span class="act-hdr" style="color: #FFFF00 !important;">ACT</span>\2', modified_html, flags=re.IGNORECASE)
         return modified_html
     except Exception: return html_str
 
@@ -251,6 +255,11 @@ def load_and_preprocess(file):
     xl = pd.ExcelFile(file, engine='pyxlsb') if name.endswith('.xlsb') else pd.ExcelFile(file)
     sheets = xl.sheet_names
     df = pd.read_excel(xl, sheet_name=sheets[0], header=4).iloc[:, :26]
+    if df.shape[1] < 26:
+        st.error(f"첫 번째 시트 '{sheets[0]}'의 5행 머리글 아래 열이 {df.shape[1]}개뿐입니다. 26개 열(Year ~ Con.)이 필요합니다. "
+                 f"전체 시트: {', '.join(map(str, sheets))}. 데이터 시트가 맨 앞에 있는지, 머리글이 5행에 있는지 확인해 주세요.")
+        st.write("읽힌 머리글:", [str(c) for c in df.columns])
+        st.stop()
     df.columns = ['Year', 'Month', 'Desc.', 'Date', 'STP', 'Customer', 'LK No.', "Q'ty",
                   'Rev. ($)', 'Rev. (€)', 'Rev. ₩', 'BIZ Type', 'Group 1', 'Group 2',
                   'Project', 'PF', 'Item', 'Source', 'KOx', 'Memo', 'CPS',
@@ -310,7 +319,8 @@ def get_fc_cols(year, month):
 def fc_short(fc): return fc.split()[-1]                 # '26 FC3' -> 'FC3'
 def achi_col(fc): return f'ACHI % ({fc_short(fc)})'     # 'ACHI % (FC3)'
 def value_cols(fcs): return list(fcs) + ['ACT']
-def metric_cols(fcs): return list(fcs) + ['ACT'] + [achi_col(f) for f in fcs]
+def achi_fcs(fcs): return list(fcs)[-1:]                # 달성률·EX-RATE 기준: 1~7월 FC1, 8~12월 FC3
+def metric_cols(fcs): return list(fcs) + ['ACT'] + [achi_col(f) for f in achi_fcs(fcs)]
 
 def safe_ratio(num, den):
     if isinstance(num, pd.Series) or isinstance(den, pd.Series):
@@ -318,10 +328,10 @@ def safe_ratio(num, den):
     return num / den if den != 0 else 0.0
 
 def fill_achi(target, phases, fcs):
-    """target(dict 또는 Series)에 (phase, 'ACHI % (FCx)') = ACT / FCx 를 채움"""
+    """target(dict 또는 Series)에 (phase, 'ACHI % (FCx)') = ACT / FCx 를 채움 (기준 FC 1개만)"""
     for p in phases:
         act = target.get((p, 'ACT'), 0)
-        for fc in fcs:
+        for fc in achi_fcs(fcs):
             target[(p, achi_col(fc))] = safe_ratio(act, target.get((p, fc), 0))
     return target
 
@@ -364,11 +374,11 @@ def calc_ex_rate_act(df_target, target_year, target_month_list, fc_label):
     return total_val
 
 def build_ex_rate_rows(df_target, year, month, phases, fcs, base_total, index_names, pad=' '):
-    """비교 대상 FC마다 'FCx EX-RATE' 행 생성 (1~7월: FC1 1행 / 8~12월: FC1·FC3 2행)"""
+    """'FCx EX-RATE' 행 생성 (1~7월: FC1 EX-RATE / 8~12월: FC3 EX-RATE, 1행)"""
     month_lists = {phases[0]: [month], phases[1]: list(range(1, month + 1)), phases[2]: list(range(1, 13))}
     index_names = list(index_names)
     rows = []
-    for fc in fcs:
+    for fc in achi_fcs(fcs):
         row = pd.Series(np.nan, index=base_total.index)
         for p in phases:
             act_val = calc_ex_rate_act(df_target, year, month_lists[p], fc)
@@ -658,7 +668,9 @@ def get_biz_report(df, biz_type, year, month):
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([(f'GRAND_TOTAL_MERGE_START{grand_label}', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL')], names=idx_names))
     return pd.concat([final_df, grand_row]), phase_names
 
-def build_trend_report(df, end_year, end_month):
+TREND_GROUP_COL = 'Group 2'   # Sales Revenue Trend 집계 기준 (기존 CPS → Group 2)
+
+def build_trend_report(df, end_year, end_month, group_col=TREND_GROUP_COL):
     months, curr_y, curr_m = [], end_year, end_month
     for _ in range(12):
         months.append((curr_y, curr_m))
@@ -666,19 +678,21 @@ def build_trend_report(df, end_year, end_month):
         if curr_m == 0: curr_m, curr_y = 12, curr_y - 1
     months.reverse()
 
-    df_act = df[df['Desc.'] == 'ACT']
-    cps_list = sorted([str(x) for x in df_act['CPS'].dropna().unique().tolist()])
+    df_act = df[df['Desc.'] == 'ACT'].copy()
+    df_act[group_col] = df_act[group_col].fillna('').astype(str).str.strip().replace({'': '(미지정)', 'nan': '(미지정)', 'None': '(미지정)'})
+    grp_list = sorted(df_act[group_col].unique().tolist())
 
     pivot_data = {}
     for y, m in months:
         col_name = f"{MONTH_NAMES[m]}.{str(y)[-2:]}"
         temp_df = df_act[(df_act['Year'] == y) & (df_act['Month'] == m)]
-        pivot_data[col_name] = temp_df.groupby('CPS')['Rev. (€)'].sum()
+        pivot_data[col_name] = temp_df.groupby(group_col)['Rev. (€)'].sum()
 
-    trend_df = pd.DataFrame(pivot_data).reindex(cps_list).fillna(0)
+    trend_df = pd.DataFrame(pivot_data).reindex(grp_list).fillna(0)
     trend_df = trend_df.loc[(trend_df.sum(axis=1) != 0)]
     trend_df.loc['TTL (K.€)'] = trend_df.sum(numeric_only=True)
-    trend_df.index.name = trend_df.columns.name = None
+    trend_df.columns.name = None
+    trend_df.index.name = group_col
     trend_df.columns = [col.strip() for col in trend_df.columns.values]
     return trend_df
 
@@ -897,6 +911,9 @@ def to_excel_report(df_dict, kpi, commentary, year, month):
             styler = apply_common_styles(styler, apply_hkmc_color=True, is_export=True)
             if val_cols: styler = styler.set_properties(subset=val_cols, **{'number-format': '#,##0'})
             if pct_cols: styler = styler.set_properties(subset=pct_cols, **{'number-format': '0%'})
+            # 머리글: 남색 배경 + ACT만 노란 글씨 (화면 표와 동일)
+            hdr = lambda v: f"background-color: #002060; font-weight: bold; color: {'#FFFF00' if str(v) == 'ACT' else '#FFFFFF'};"
+            styler = styler.map_index(hdr, axis=1) if hasattr(styler, 'map_index') else styler.applymap_index(hdr, axis=1)
             name = sheet_name[:31]
             styler.to_excel(writer, sheet_name=name)
             w = writer.sheets[name]
@@ -974,6 +991,7 @@ def _fc_act_pivot(df, year, month, by, fcs, ytd=False):
     p = p[value_cols(fcs)]
     for fc in fcs:
         p[f'GAP vs {fc_short(fc)}'] = p['ACT'] - p[fc]
+    for fc in achi_fcs(fcs):
         p[achi_col(fc)] = safe_ratio(p['ACT'], p[fc])
     return p[(p[value_cols(fcs)].abs().sum(axis=1)) > 0].sort_values('ACT', ascending=False)
 
@@ -1123,11 +1141,11 @@ if uploaded_file:
     with col1:
         df_trend_data = build_trend_report(view_df, selected_year, selected_month)
         if not df_trend_data.empty:
-            plot_df = df_trend_data.drop('TTL (K.€)').reset_index().melt(id_vars='index', var_name='Month', value_name='Rev')
-            plot_df.rename(columns={'index': 'CPS'}, inplace=True)
+            plot_df = df_trend_data.drop('TTL (K.€)').rename_axis('GRP').reset_index().melt(id_vars='GRP', var_name='Month', value_name='Rev')
             plot_df['Rev'] = plot_df['Rev'] / 1000.0
-            fig1 = px.bar(plot_df, x='Month', y='Rev', color='CPS', title='12 Months Revenue Trend (K.€)',
-                          color_discrete_map={'PE': '#002060', 'DC': '#8ea9db', 'CC': '#355E3B', 'CE': '#CD853F'})
+            fig1 = px.bar(plot_df, x='Month', y='Rev', color='GRP', title=f'12 Months Revenue Trend by {TREND_GROUP_COL} (K.€)',
+                          labels={'GRP': TREND_GROUP_COL, 'Rev': 'K.€'},
+                          color_discrete_map={'HYU': '#002060', 'KIA': '#c00000', 'GM': '#7f7f7f', '(미지정)': '#d9d9d9'})
             fig1.update_layout(height=320, plot_bgcolor='rgba(0,0,0,0)', yaxis=dict(showgrid=True, gridcolor='#e6e6e6'),
                                margin=dict(l=20, r=20, t=40, b=20), legend_title_text='')
             st.plotly_chart(fig1, use_container_width=True)
@@ -1189,7 +1207,7 @@ if uploaded_file:
         if key is not None: reports_to_download[key] = df
 
     if not df_trend_data.empty:
-        show("Sales Revenue Trend", render_trend_html_table(df_trend_data), "12M_Trend_Report", df_trend_data)
+        show(f"Sales Revenue Trend ({TREND_GROUP_COL} 기준)", render_trend_html_table(df_trend_data), "12M_Trend_Report", df_trend_data)
 
     df_cps, p_col, c_col = build_summary_report(view_df, ['CPS'], selected_year, selected_month, 'TTL (K.€)')
     if not df_cps.empty:
