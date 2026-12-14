@@ -668,6 +668,71 @@ def get_biz_report(df, biz_type, year, month):
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([(f'GRAND_TOTAL_MERGE_START{grand_label}', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL')], names=idx_names))
     return pd.concat([final_df, grand_row]), phase_names
 
+def get_others_detail_report(df, biz_type, year, month):
+    """[추가] Sales Revenue 표에서 HYU/KIA별 'Others'로 합쳐져 보이지 않던 프로젝트 상세.
+    get_biz_report와 같은 기준(당월 ACT < OTHERS_THRESHOLD, 또는 프로젝트명이 'Others')으로 골라
+    같은 열 구성(전월 ACT / 당월 / YTD / 연간)으로 보여 줌. 브랜드 소계 = 본 표의 Others 행."""
+    df = df.copy()
+    for c in ['Project', 'Con.', 'SOP', 'Group 1', 'Group 2']:
+        if c in df.columns:
+            df[c] = df[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
+    df['Project'] = df['Project'].replace({'': 'Unknown'})
+
+    fcs = get_fc_cols(year, month)
+    prev_year, prev_month, prev_phase_name, phase_names = phase_labels(year, month)
+    cols = ordered_cols(prev_phase_name, phase_names, fcs)
+    idx_names = ['Cust. GR', 'Project', 'Con.', 'SOP']
+    biz_mask = df['Business Type'].str.contains(biz_type, case=False, na=False)
+    df_biz = df[biz_mask & (df['Year'] == year)].copy()
+
+    results = []
+    for brand in ['HYU', 'KIA']:
+        brand_df = df_biz[df_biz['Group 2'] == brand].copy()
+        df_prev_brand = df[biz_mask & (df['Year'] == prev_year) & (df['Month'] == prev_month) & (df['Group 2'] == brand)].copy()
+        if brand_df.empty and df_prev_brand.empty: continue
+
+        def piv(d): return d.pivot_table(index=['Project', 'Con.', 'SOP'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0) if not d.empty else pd.DataFrame()
+        p_m, p_y, p_fy, p_prev = piv(brand_df[brand_df['Month'] == month]), piv(brand_df[brand_df['Month'] <= month]), piv(brand_df), piv(df_prev_brand)
+        all_idx = set()
+        for p in [p_prev, p_m, p_y, p_fy]:
+            if not p.empty:
+                p.index = pd.MultiIndex.from_tuples([clean_idx_tuple(x) for x in p.index.tolist()], names=['Project', 'Con.', 'SOP'])
+                all_idx.update(p.index.tolist())
+        if not all_idx: continue
+        idx = pd.MultiIndex.from_tuples(sorted(list(all_idx), key=lambda x: tuple(str(i) for i in x)), names=['Project', 'Con.', 'SOP'])
+        p_prev, p_m, p_y, p_fy = [p.reindex(idx, fill_value=0) for p in (p_prev, p_m, p_y, p_fy)]
+
+        combined_dict = {(prev_phase_name, 'ACT'): p_prev['ACT'] if 'ACT' in p_prev.columns else pd.Series(0.0, index=idx)}
+        for phase_name, data in [(phase_names[0], p_m), (phase_names[1], p_y), (phase_names[2], p_fy)]:
+            for c in value_cols(fcs):
+                combined_dict[(phase_name, c)] = data[c] if c in data.columns else pd.Series(0.0, index=idx)
+        fill_achi(combined_dict, phase_names, fcs)
+        combined = pd.DataFrame({k: combined_dict[k] for k in cols}, index=idx)
+
+        is_explicit_others = pd.Series([str(x[0]).strip().lower() == 'others' for x in combined.index], index=combined.index)
+        if "Core" in biz_type:
+            oth_mask = (combined[(phase_names[0], 'ACT')] < OTHERS_THRESHOLD) | is_explicit_others   # get_biz_report와 동일 기준
+        else:
+            oth_mask = is_explicit_others   # PE 표는 금액 기준 합산을 하지 않음 → 데이터상 'Others' 프로젝트만 해당
+        oth = combined[oth_mask]
+        val_cols = [c for c in oth.columns if c[1] in value_cols(fcs)]
+        oth = oth[oth[val_cols].abs().sum(axis=1) >= 0.01]
+        if oth.empty: continue
+        oth = oth.sort_values(by=[(phase_names[0], 'ACT'), (phase_names[1], 'ACT')], ascending=False)
+
+        subtotal = fill_achi(oth.sum(numeric_only=True), phase_names, fcs)
+        oth.index = pd.MultiIndex.from_tuples([(brand, p, c, s) for p, c, s in oth.index], names=idx_names)
+        results.append(oth)
+        results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([(brand, f'{brand}_소계', '', '')], names=idx_names)))
+
+    if not results: return pd.DataFrame(), phase_names
+    final_df = pd.concat(results)
+    grand_total = final_df[final_df.index.get_level_values(1).str.contains('소계', na=False)].sum(numeric_only=True)
+    fill_achi(grand_total, phase_names, fcs)
+    grand_label = f'{BIZ_CONFIG.get(biz_type, biz_type)} Others TTL (K.€)'
+    grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([(f'GRAND_TOTAL_MERGE_START{grand_label}', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL')], names=idx_names))
+    return pd.concat([final_df, grand_row]), phase_names
+
 TREND_GROUP_COL = 'Group 2'   # Sales Revenue Trend 집계 기준 (기존 CPS → Group 2)
 
 def build_trend_report(df, end_year, end_month, group_col=TREND_GROUP_COL):
@@ -1240,6 +1305,18 @@ if uploaded_file:
         if not df_biz.empty:
             show(f"Sales Revenue: {display_name}", render_biz_html_table(df_biz, phase_names[0], apply_color=True),
                  f"{display_name.replace(' ', '_')}_Detailed", df_biz)
+
+    # ---------- [추가] Others 상세 (HYU/KIA별 Others에 합쳐진 프로젝트) ----------
+    st.markdown("---")
+    for filter_key, display_name in [('Power', BIZ_CONFIG['Power']), ('Core', BIZ_CONFIG['Core'])]:
+        title = f"Others 상세: {display_name}"
+        df_oth, oth_phases = get_others_detail_report(view_df, filter_key, selected_year, selected_month)
+        if df_oth.empty:
+            st.subheader(f"📌 {title}")
+            st.caption("Others로 합쳐진 프로젝트가 없습니다.")
+            continue
+        show(title, render_biz_html_table(df_oth, oth_phases[0], apply_color=True),
+             f"{display_name.replace(' ', '_')}_Others_Detail", df_oth)
 
     # ---------- 내보내기 (현재 필터 기준) ----------
     if reports_to_download:
