@@ -1288,10 +1288,15 @@ def build_pe_comment(df, year, month):
         # 프로젝트별 당월 판매 수량 (ACT 기준, 아이템마다)
         qa = g[g['Desc.'] == 'ACT']
         pq = pd.to_numeric(qa["Q'ty"], errors='coerce').fillna(0).groupby([qa['Project'], qa['Item']]).sum()
+        # 프로젝트·아이템별 FC 대비 차이 (ACT - FC)
+        gi = g[g['Desc.'].isin([fc, 'ACT'])].pivot_table(index=['Project', 'Item'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0)
+        for c in [fc, 'ACT']:
+            if c not in gi.columns: gi[c] = 0.0
+        igap = gi['ACT'] - gi[fc]
         def pline(k, v):
-            its = [it for it in items if (k, it) in pq.index] or [it for it in items if it in set(g.loc[g['Project'] == k, 'Item'])]
-            q = " ".join(f"({i}) {it}: {pq.get((k, it), 0):,.0f}대 판매" for i, it in enumerate(its, 1))
-            return f"{k}: {_kc(v)} {q} ({fs}대비 {'증가' if v > 0 else '감소'} 매출분)"
+            its = [it for it in items if (k, it) in igap.index or (k, it) in pq.index]
+            q = " ".join(f"({i}) {it}: {pq.get((k, it), 0):,.0f}대 판매 ({_kc(igap.get((k, it), 0))})" for i, it in enumerate(its, 1))
+            return f"{k}: {_kc(v)} {q}"
         if all_projects:
             s = p['GAP'].sort_values(ascending=not up)   # 달성: 증가 큰 순 / 미달: 감소 큰 순
             lines += [pline(k, v) for k, v in s.items()]
