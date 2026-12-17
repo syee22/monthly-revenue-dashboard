@@ -1285,18 +1285,22 @@ def build_pe_comment(df, year, month):
         achi = safe_ratio(act, fcv); up = achi >= 1
         achi_txt = f"{fs}대비 {achi:.0%}" if fcv != 0 else f"{fs} 없음"
         lines.append(f"**{label}** : {_kc(act - fcv)}, {achi_txt}")
+        # 프로젝트별 당월 판매 수량 (ACT 기준, 아이템마다)
+        qa = g[g['Desc.'] == 'ACT']
+        pq = pd.to_numeric(qa["Q'ty"], errors='coerce').fillna(0).groupby([qa['Project'], qa['Item']]).sum()
+        def pline(k, v):
+            its = [it for it in items if (k, it) in pq.index] or [it for it in items if it in set(g.loc[g['Project'] == k, 'Item'])]
+            q = " ".join(f"({i}) {it}: {pq.get((k, it), 0):,.0f}대 판매" for i, it in enumerate(its, 1))
+            return f"{k}: {_kc(v)} {q} ({fs}대비 {'증가' if v > 0 else '감소'} 매출분)"
         if all_projects:
             s = p['GAP'].sort_values(ascending=not up)   # 달성: 증가 큰 순 / 미달: 감소 큰 순
-            lines += [f"{k}: {_kc(v)}" for k, v in s.items()]
+            lines += [pline(k, v) for k, v in s.items()]
         else:
-            lines += [f"{k}: {_kc(v)}" for k, v in _pick_drivers(p['GAP'], up)]
+            lines += [pline(k, v) for k, v in _pick_drivers(p['GAP'], up)]
             off = _pick_drivers(p['GAP'], not up, max_n=3)
             if off:
                 lines.append(f"*{'일부 상쇄(감소)' if up else '일부 상쇄(증가)'}*")
-                lines += [f"{k}: {_kc(v)}" for k, v in off]
-        qa = g[g['Desc.'] == 'ACT']
-        qty = pd.to_numeric(qa["Q'ty"], errors='coerce').fillna(0).groupby(qa['Item']).sum()
-        lines.append(" ".join(f"({i}) {it} : {qty.get(it, 0):,.0f}대 판매" for i, it in enumerate(items, 1)))
+                lines += [pline(k, v) for k, v in off]
     return lines
 
 def render_comment_box(lines):
