@@ -929,7 +929,7 @@ def _export_label(v):
     s = re.sub(r'_Subtotal_숨김$', ' 소계', s)
     return s.replace('_소계', ' 소계')
 
-def to_excel_report(df_dict, kpi, commentary, year, month):
+def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
     """보고용 엑셀: 1) Summary 시트(KPI+코멘트) 2) 각 리포트 시트
     - 숫자를 문자열이 아닌 숫자(K€)로 저장 → 엑셀에서 바로 합계·차트 가능
     - ACHI는 % 서식, 금액은 #,##0 서식, 머리글/인덱스 틀 고정"""
@@ -970,7 +970,12 @@ def to_excel_report(df_dict, kpi, commentary, year, month):
                 df.index = pd.Index([_export_label(x) for x in df.index], name=df.index.name)
             pct_cols = [c for c in df.columns if 'ACHI' in str(c)]
             val_cols = [c for c in df.columns if c not in pct_cols]
-            df[val_cols] = df[val_cols].apply(pd.to_numeric, errors='coerce') / 1000.0
+            raw = sheet_name in RAW_VALUE_SHEETS      # PE/Core Sales Revenue 시트는 실제값(€)
+            if raw:
+                relabel = lambda x: str(x).replace('(K.€)', '(€)')
+                df.index = pd.MultiIndex.from_tuples([tuple(relabel(x) for x in t) for t in df.index], names=df.index.names) \
+                    if isinstance(df.index, pd.MultiIndex) else pd.Index([relabel(x) for x in df.index], name=df.index.name)
+            df[val_cols] = df[val_cols].apply(pd.to_numeric, errors='coerce') / (1.0 if raw else 1000.0)
 
             styler = df.style
             styler = apply_common_styles(styler, apply_hkmc_color=True, is_export=True)
@@ -986,6 +991,13 @@ def to_excel_report(df_dict, kpi, commentary, year, month):
             w.set_column(df.index.nlevels, df.index.nlevels + len(df.columns), 12)
             hdr_rows = df.columns.nlevels + (1 if any(n for n in df.index.names) else 0)
             w.freeze_panes(hdr_rows, df.index.nlevels)
+            if raw:
+                w.write(hdr_rows + len(df) + 1, 0, "단위: € (실제값)", f_sub)
+            if notes and notes.get(sheet_name):
+                r0 = hdr_rows + len(df) + 3
+                w.write(r0, 0, "설명", f_title)
+                for k, line in enumerate(comment_plain(notes[sheet_name]), r0 + 1):
+                    w.write(k, 0, line)
     return output.getvalue()
 
 def build_html_report(year, month, kpi, commentary, sections, figs):
@@ -1156,6 +1168,146 @@ def to_interactive_frame(df):
             cfg[c] = st.column_config.NumberColumn(c, format="localized")
     return out, cfg
 
+
+# ==========================================
+# 5-3. [추가] 월별 ACT·FC 콤보 차트 / Sales Revenue 설명란 / 엑셀 실제값 시트
+# ==========================================
+RAW_VALUE_SHEETS = {'PE_Biz_Detailed', 'Core_Biz_Detailed'}   # 엑셀에 K€가 아닌 실제값(€)으로 저장할 시트
+
+def build_monthly_combo_chart(df, year, month):
+    """1~12월 ACT vs 해당 월 기준 FC(1~7월 FC1, 8~12월 FC3) 막대 + 월 달성률 선"""
+    from plotly.subplots import make_subplots
+    yy = str(int(year))[-2:]
+    d = df[df['Year'] == year]
+    piv = d.pivot_table(index='Month', columns='Desc.', values='Rev. (€)', aggfunc='sum').reindex(range(1, 13)).fillna(0)
+    for c in ['ACT', f'{yy} FC1', f'{yy} FC3']:
+        if c not in piv.columns: piv[c] = 0.0
+    months = list(range(1, 13))
+    x = [MONTH_NAMES[m] for m in months]
+    ref_vals, ref_names = [], []
+    for m in months:
+        use_fc3 = m >= FC3_START_MONTH and piv.loc[m, f'{yy} FC3'] != 0
+        ref_vals.append(piv.loc[m, f'{yy} FC3'] if use_fc3 else piv.loc[m, f'{yy} FC1'])
+        ref_names.append('FC3' if use_fc3 else 'FC1')
+    ref = pd.Series(ref_vals, index=months) / 1000
+    act = (piv['ACT'] / 1000).where(pd.Series(months, index=months) <= month)
+    achi = [(act[m] / ref[m]) if (m <= month and ref[m] != 0) else None for m in months]
+
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    # FC는 한 막대로(월마다 기준 FC 색상), 범례는 FC1/FC3 각각 표시
+    colors = ['#c7c7c7' if n == 'FC1' else '#8ea9db' for n in ref_names]
+    fig.add_bar(x=x, y=ref, name='FC (기준)', marker_color=colors, showlegend=False,
+                customdata=ref_names, hovertemplate="%{x} %{customdata}: %{y:,.0f} K€<extra></extra>")
+    fig.add_scatter(x=[None], y=[None], mode='markers', marker=dict(symbol='square', size=12, color='#c7c7c7'), name='FC1 (1~7월 기준)')
+    fig.add_scatter(x=[None], y=[None], mode='markers', marker=dict(symbol='square', size=12, color='#8ea9db'), name='FC3 (8~12월 기준)')
+    fig.add_bar(x=x, y=act, name='ACT', marker_color='#002060',
+                text=[f'{v:,.0f}' if pd.notna(v) else '' for v in act], textposition='outside', textfont=dict(size=10),
+                hovertemplate="%{x} ACT: %{y:,.0f} K€<extra></extra>")
+    fig.add_scatter(x=x, y=[a * 100 if a is not None else None for a in achi], name='달성률', mode='lines+markers+text',
+                    line=dict(color='#c00000', width=2), marker=dict(size=7),
+                    text=[f'{a:.0%}' if a is not None else '' for a in achi], textposition='top center',
+                    textfont=dict(color='#c00000', size=10), hovertemplate="%{x} 달성률: %{y:.0f}%<extra></extra>",
+                    secondary_y=True)
+    fig.add_hline(y=100, line=dict(color='#c00000', width=1, dash='dot'), secondary_y=True)
+    fig.update_layout(title=f'{year} 월별 ACT vs FC 및 달성률 (K€)', barmode='group', height=340,
+                      plot_bgcolor='rgba(0,0,0,0)', margin=dict(l=20, r=20, t=50, b=60),
+                      legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5, font=dict(size=10)))
+    # 막대는 아래쪽, 달성률 선은 위쪽에 오도록 두 축 범위를 나눔 (라벨 겹침 방지)
+    bar_max = max([v for v in list(ref) + list(act.dropna()) if pd.notna(v)] + [1])
+    pcts = [a * 100 for a in achi if a is not None] + [100]
+    hi, lo = max(pcts), min(pcts); span = max(hi - lo, 20)
+    fig.update_yaxes(showgrid=True, gridcolor='#e6e6e6', range=[0, bar_max * 1.75], secondary_y=False)
+    fig.update_yaxes(showgrid=False, showticklabels=False, zeroline=False, range=[lo - 1.8 * span, hi + 0.35 * span], secondary_y=True)
+    return fig
+
+def _kc(v): return f"{v / 1000:+,.0f}K.€"
+
+def _biz_month_scope(df, biz_type, year, month):
+    """Sales Revenue 표와 같은 범위 (PE: HYU/KIA, Core: HYU/KIA + GM)의 당월 데이터"""
+    d = df[df['Business Type'].str.contains(biz_type, case=False, na=False) & (df['Year'] == year) & (df['Month'] == month)].copy()
+    for c in ['Project', 'Group 1', 'Group 2', 'Item']:
+        d[c] = d[c].fillna('').astype(str).str.strip()
+    d['Project'] = d['Project'].replace({'': 'Unknown', 'nan': 'Unknown'})
+    hk = d['Group 2'].isin(['HYU', 'KIA'])
+    if biz_type == 'Power': return d[hk]
+    gm = (d['Project'] == 'GM') | (d['Group 1'] == 'GM') | (d['Group 2'] == 'GM')
+    return d[hk | gm]
+
+def _project_gap(d, fc):
+    d = d[d['Desc.'].isin([fc, 'ACT'])]
+    if d.empty: return pd.DataFrame(columns=[fc, 'ACT', 'GAP'])
+    p = d.pivot_table(index='Project', columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0)
+    for c in [fc, 'ACT']:
+        if c not in p.columns: p[c] = 0.0
+    p['GAP'] = p['ACT'] - p[fc]
+    return p[(p[fc].abs() + p['ACT'].abs()) > 0]
+
+def _pick_drivers(gaps, positive, share=0.8, max_n=5, min_abs=500):
+    """달성률을 가장 잘 설명하는 상위 프로젝트: 해당 방향 합계의 share(80%)를 설명할 때까지, 최대 max_n개"""
+    s = gaps[gaps > 0].sort_values(ascending=False) if positive else gaps[gaps < 0].sort_values()
+    s = s[s.abs() >= min_abs]
+    out, cum, total = [], 0.0, s.sum()
+    for k, v in s.items():
+        out.append((k, v)); cum += v
+        if len(out) >= max_n or abs(cum) >= abs(total) * share: break
+    return out
+
+def _line(k, v, fs): return f"{k}: {_kc(v)}, {fs}대비 매출 {'증가' if v > 0 else '감소'}"
+
+def build_core_comment(df, year, month):
+    fc = get_fc_cols(year, month)[-1]; fs = fc_short(fc)
+    p = _project_gap(_biz_month_scope(df, 'Core', year, month), fc)
+    if p.empty: return []
+    act, fcv = p['ACT'].sum(), p[fc].sum()
+    if fcv == 0: return [f"**Core Biz {MONTH_NAMES[month]}**: {fs} 값이 없어 달성률을 계산할 수 없습니다."]
+    achi = safe_ratio(act, fcv); up = achi >= 1
+    lines = [f"**Core Biz {MONTH_NAMES[month]} ACHI {achi:.0%}** ({fs}대비 {_kc(act - fcv)})"]
+    lines += [_line(k, v, fs) for k, v in _pick_drivers(p['GAP'], up)]
+    off = _pick_drivers(p['GAP'], not up, max_n=3)
+    if off:
+        lines.append(f"*{'증가분을 일부 상쇄한 감소' if up else '감소분을 일부 상쇄한 증가'}*")
+        lines += [_line(k, v, fs) for k, v in off]
+    return lines
+
+PE_ITEM_GROUPS = [('ICCU1 & VCMS', ['ICCU1', 'VCMS'], True),   # True: 모든 프로젝트 설명
+                  ('ICCU2', ['ICCU2'], False)]                 # False: 주요 기여 프로젝트만
+
+def build_pe_comment(df, year, month):
+    fc = get_fc_cols(year, month)[-1]; fs = fc_short(fc)
+    d = _biz_month_scope(df, 'Power', year, month)
+    d['Item'] = d['Item'].str.upper()
+    lines = []
+    for label, items, all_projects in PE_ITEM_GROUPS:
+        g = d[d['Item'].isin(items)]
+        p = _project_gap(g, fc)
+        if p.empty: continue
+        act, fcv = p['ACT'].sum(), p[fc].sum()
+        achi = safe_ratio(act, fcv); up = achi >= 1
+        achi_txt = f"{fs}대비 {achi:.0%}" if fcv != 0 else f"{fs} 없음"
+        lines.append(f"**{label}** : {_kc(act - fcv)}, {achi_txt}")
+        if all_projects:
+            s = p['GAP'].sort_values(ascending=not up)   # 달성: 증가 큰 순 / 미달: 감소 큰 순
+            lines += [f"{k}: {_kc(v)}" for k, v in s.items()]
+        else:
+            lines += [f"{k}: {_kc(v)}" for k, v in _pick_drivers(p['GAP'], up)]
+            off = _pick_drivers(p['GAP'], not up, max_n=3)
+            if off:
+                lines.append(f"*{'일부 상쇄(감소)' if up else '일부 상쇄(증가)'}*")
+                lines += [f"{k}: {_kc(v)}" for k, v in off]
+        qa = g[g['Desc.'] == 'ACT']
+        qty = pd.to_numeric(qa["Q'ty"], errors='coerce').fillna(0).groupby(qa['Item']).sum()
+        lines.append(" ".join(f"({i}) {it} : {qty.get(it, 0):,.0f}대 판매" for i, it in enumerate(items, 1)))
+    return lines
+
+def render_comment_box(lines):
+    if not lines: return ""
+    with st.container(border=True):
+        st.markdown("📝 **설명**  \n" + "  \n".join(lines))
+    body = "<br>".join(re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<i>\1</i>', l)) for l in lines)
+    return f'<div style="border:1px solid #8ea9db; border-radius:6px; padding:8px 12px; margin:-6px 0 14px 0; font-size:12px; line-height:1.6;"><b>📝 설명</b><br>{body}</div>'
+
+def comment_plain(lines): return [re.sub(r'\*+', '', l) for l in lines]
+
 # ==========================================
 # 6. 메인: 매출 보고서
 # ==========================================
@@ -1215,7 +1367,7 @@ if uploaded_file:
                                margin=dict(l=20, r=20, t=40, b=20), legend_title_text='')
             st.plotly_chart(fig1, use_container_width=True)
     with col2:
-        fig_cum = build_cumulative_chart(view_df, selected_year, selected_month)
+        fig_cum = build_monthly_combo_chart(view_df, selected_year, selected_month)   # 누적 진도 → 월별 ACT·FC + 달성률
         st.plotly_chart(fig_cum, use_container_width=True)
 
     # ---------- [2] FC vs ACT + 드릴다운 ----------
@@ -1300,11 +1452,19 @@ if uploaded_file:
     if not df_core_grp.empty:
         show("Core Biz Summary", render_html_view(df_core_grp, c_col, apply_color=True), "Core_Biz_Grp1_Summary", df_core_grp)
 
+    sheet_notes = {}
     for filter_key, display_name in BIZ_CONFIG.items():
         df_biz, phase_names = get_biz_report(view_df, filter_key, selected_year, selected_month)
         if not df_biz.empty:
-            show(f"Sales Revenue: {display_name}", render_biz_html_table(df_biz, phase_names[0], apply_color=True),
-                 f"{display_name.replace(' ', '_')}_Detailed", df_biz)
+            key = f"{display_name.replace(' ', '_')}_Detailed"
+            show(f"Sales Revenue: {display_name}", render_biz_html_table(df_biz, phase_names[0], apply_color=True), key, df_biz)
+            # [추가] 설명란: PE = 아이템군별(ICCU1&VCMS 전체 프로젝트 / ICCU2 주요 프로젝트 + 판매 수량), Core = 달성률 설명 프로젝트
+            note = (build_pe_comment if filter_key == 'Power' else build_core_comment)(view_df, selected_year, selected_month)
+            note_html = render_comment_box(note)
+            if note:
+                t, h = html_sections[-1]
+                html_sections[-1] = (t, h + note_html)
+                sheet_notes[key] = note
 
     # ---------- [추가] Others 상세 (HYU/KIA별 Others에 합쳐진 프로젝트) ----------
     st.markdown("---")
@@ -1327,7 +1487,7 @@ if uploaded_file:
         fname = f"Monthly_Closing_Report_{selected_year}_{selected_month:02d}"
         d1, d2 = st.columns(2)
         d1.download_button("📊 엑셀 (요약 시트 + 상세, 숫자 서식)",
-                           data=to_excel_report(reports_to_download, kpi, commentary, selected_year, selected_month),
+                           data=to_excel_report(reports_to_download, kpi, commentary, selected_year, selected_month, notes=sheet_notes),
                            file_name=f"{fname}.xlsx", use_container_width=True)
         d2.download_button("🖨️ 보고용 HTML (브라우저에서 PDF로 인쇄)",
                            data=build_html_report(selected_year, selected_month, kpi, commentary, html_sections,
