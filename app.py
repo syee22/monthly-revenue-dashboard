@@ -1351,6 +1351,12 @@ if uploaded_file:
 
     # ---------- [1] 공통 필터 ----------
     view_df, applied_filters = render_filters(raw_df)
+    # [추가] Item 선택 (위젯은 사이드바 하단 '보고 기준' 아래, 값은 세션 상태에서 먼저 읽음)
+    item_opts = sorted(x for x in raw_df['Item'].dropna().astype(str).str.strip().unique() if x not in ('', 'nan'))
+    item_sel = [x for x in st.session_state.get('item_sel', []) if x in item_opts]
+    if item_sel:
+        view_df = view_df[view_df['Item'].astype(str).str.strip().isin(item_sel)]
+        applied_filters = applied_filters + [f"Item: {', '.join(item_sel)}"]
 
     # ---------- [5] 표 옵션 ----------
     with st.sidebar.expander("⚙️ 표 옵션"):
@@ -1368,6 +1374,8 @@ if uploaded_file:
     st.sidebar.divider()
     st.sidebar.selectbox("보고 기준", list(MEASURES), index=list(MEASURES).index(MEASURE), key='measure',
                          help="매출(€·$·₩) 또는 수량(Q'ty)으로 모든 표·차트·설명을 만듭니다. 환율 환산(EX-RATE) 행은 € 기준에서만 표시됩니다.")
+    st.sidebar.multiselect("Item", item_opts, key='item_sel', placeholder="전체",
+                           help="선택한 Item만으로 모든 표·차트·설명·엑셀을 만듭니다. 비워 두면 전체입니다.")
     if view_df.empty:
         st.warning("선택한 필터에 해당하는 데이터가 없습니다. 필터를 조정해 주세요.")
         st.stop()
