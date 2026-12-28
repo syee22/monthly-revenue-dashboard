@@ -882,6 +882,28 @@ def render_html_view(df, phase_curr, apply_color=False, is_biz=False):
 def render_biz_html_table(df, phase_curr, apply_color=False):
     return render_html_view(df, phase_curr, apply_color=apply_color, is_biz=True)
 
+def get_zero_act_projects(df, year, month, fc):
+    """당월 최신 FC(달성률 기준 FC) 금액은 있는데 ACT이 0(또는 행 없음)인 프로젝트 목록"""
+    keys = ['Business Type', 'Group 2', 'Project']
+    d = df[(df['Year'] == year) & (df['Month'] == month) & (df['Desc.'].isin([fc, 'ACT']))].copy()
+    if d.empty: return pd.DataFrame()
+    for k in keys:
+        d[k] = d[k].fillna('').astype(str).str.strip().replace({'': '(미지정)', 'nan': '(미지정)'})
+    pv = d.pivot_table(index=keys, columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0)
+    for c in [fc, 'ACT']:
+        if c not in pv.columns: pv[c] = 0.0
+    pv = pv[[fc, 'ACT']]
+    out = pv[(pv['ACT'].abs() < 1e-9) & (pv[fc].abs() >= 1e-9)].sort_values(fc, ascending=False)
+    out.columns.name = None
+    return out
+
+def render_zero_act_table(df):
+    table_id = f"table_{uuid.uuid4().hex[:8]}"
+    styler = df.style.format({col: format_k_val for col in df.columns}, na_rep='').set_table_attributes('class="report-table"')
+    styler.set_properties(**{'text-align': 'right'})
+    html_str = post_process_html_styles(apply_common_styles(styler, apply_hkmc_color=False).to_html())
+    return U(f'<div id="{table_id}" class="table-container">{html_str}</div>')
+
 def render_trend_html_table(df, apply_color=False):
     table_id = f"table_{uuid.uuid4().hex[:8]}"
     # 인덱스 이름(Group 2)을 월 머리글과 같은 줄에 두어 머리글이 두 줄로 끊겨 보이지 않게 함
@@ -2096,6 +2118,18 @@ if uploaded_file:
             continue
         show(title, render_biz_html_table(df_oth, oth_phases[0], apply_color=True),
              f"{display_name.replace(' ', '_')}_Others_Detail", df_oth)
+
+    # ---------- [추가] 확인 필요: 최신 FC는 있는데 당월 ACT이 0인 프로젝트 ----------
+    latest_fc = achi_fcs(fcs_sel)[0]
+    st.markdown("---")
+    df_zero = get_zero_act_projects(view_df, selected_year, selected_month, latest_fc)
+    zero_title = f"확인 필요: {latest_fc} 대비 ACT 0 프로젝트 ({MONTH_NAMES[selected_month]}. {selected_year})"
+    if df_zero.empty:
+        st.subheader(U(f"📌 {zero_title}"))
+        st.caption(f"당월 {latest_fc} 금액이 있는데 ACT이 0인 프로젝트가 없습니다.")
+    else:
+        show(zero_title, render_zero_act_table(df_zero), "Zero_ACT_vs_FC", df_zero)
+        st.caption(U(f"당월 {latest_fc} 계획 {len(df_zero)}건, 합계 {df_zero[latest_fc].sum() / SCALE:,.0f} K€가 ACT 없이 미발생"))
 
     # ---------- 내보내기 (현재 필터 기준) ----------
     if reports_to_download:
