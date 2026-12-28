@@ -7,12 +7,12 @@ import uuid
 import datetime
 import plotly.express as px
 import plotly.graph_objects as go
- 
+
 # ==========================================
 # 1. 페이지 설정 및 전역 변수 설정
 # ==========================================
 st.set_page_config(page_title="Sales Revenue & Price Report", layout="wide")
- 
+
 # ---- 보고 기준(통화/수량). 사이드바에서 변경. 내부 계산 열 'Rev. (€)'에 선택한 값이 들어감 ----
 MEASURES = {  # 라벨: (원본 열, 표시 배율, 표시 단위, 실제값 단위)
     '매출 (€)': ('Rev. (€)', 1000, 'K.€', '€'),
@@ -23,7 +23,7 @@ MEASURES = {  # 라벨: (원본 열, 표시 배율, 표시 단위, 실제값 단
 MEASURE = '매출 (€)'
 VALUE_COL, SCALE, UNIT, RAW_UNIT = MEASURES[MEASURE]
 IS_QTY = False
- 
+
 def U(s):
     """화면/파일에 나가는 문자열의 단위 표기를 현재 보고 기준으로 바꿈 (기본 € 이면 그대로)"""
     if not isinstance(s, str) or MEASURE == '매출 (€)': return s
@@ -33,7 +33,7 @@ def U(s):
                      ('매출액', '수량'), ('매출', '수량')]:
             s = s.replace(o, n)
     return s
- 
+
 def unitize_fig(fig):
     if fig is None or MEASURE == '매출 (€)': return fig
     if fig.layout.title and fig.layout.title.text: fig.layout.title.text = U(fig.layout.title.text)
@@ -46,12 +46,12 @@ def unitize_fig(fig):
         t = getattr(fig.layout, ax).title
         if t and t.text: t.text = U(t.text)
     return fig
- 
+
 ACHI_BAND = 0.95          # 달성률 '보합(—)' 표시 하한, 사이드바에서 조정
 OTHERS_THRESHOLD = 10000  # Core Biz HYU/KIA 당월 ACT 미만 → Others 합산 (€), 사이드바에서 조정
 MONTH_NAMES = {1:'Jan', 2:'Feb', 3:'Mar', 4:'Apr', 5:'May', 6:'Jun', 7:'Jul', 8:'Aug', 9:'Sep', 10:'Oct', 11:'Nov', 12:'Dec'}
 BIZ_CONFIG = {"Power": "PE Biz", "Core": "Core Biz"}
- 
+
 # ==========================================
 # 전역 CSS 주입
 # ==========================================
@@ -85,7 +85,7 @@ div[data-testid="stForm"] { margin-top: 0rem !important; margin-bottom: 0.4rem !
 .report-table tbody td, .report-table tbody th { height: 15px !important; max-height: 15px !important; padding-top: 0px !important; padding-bottom: 0px !important; line-height: 15px !important; }
 </style>"""
 st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
- 
+
 # ==========================================
 # 2. 모든 함수 정의
 # ==========================================
@@ -99,10 +99,10 @@ def clean_idx_tuple(t):
             s = str(x).strip()
             res.append('' if s.lower() in ['nan', 'nat', 'none'] else s)
     return tuple(res)
- 
+
 def get_trend_highlight_css(table_id):
     return f"<style>#{table_id} thead tr:nth-child(1) th:last-child {{ border-top: 4px solid #c00000 !important; border-left: 4px solid #c00000 !important; border-right: 4px solid #c00000 !important; }} #{table_id} tbody td:last-child {{ border-left: 4px solid #c00000 !important; border-right: 4px solid #c00000 !important; }} #{table_id} tbody tr:last-child td:last-child {{ border-bottom: 4px solid #c00000 !important; }}</style>"
- 
+
 def get_dynamic_highlight_css(table_id, df, highlight_phase):
     if not highlight_phase: return ""
     cols = list(df.columns)
@@ -123,7 +123,7 @@ def get_dynamic_highlight_css(table_id, df, highlight_phase):
                 act_col_idx = i
                 
     if start_col == -1: return ""
- 
+
     num_indices = df.index.nlevels
     target_th_row0 = num_indices + level0_cols.index(highlight_phase) + 1
     target_th_row1_start = start_col + 1
@@ -144,13 +144,13 @@ def get_dynamic_highlight_css(table_id, df, highlight_phase):
     for i, col in enumerate(cols):
         if (isinstance(col, tuple) and len(col) > 1 and col[1] == 'ACT') or str(col) == 'ACT':
             css += f"#{table_id} thead tr:nth-child(2) th:nth-child({i + 1}), #{table_id} thead tr:nth-child(2) th:nth-child({i + 1}) * {{ color: #FFFF00 !important; }}\n"
- 
+
     css += f"</style>"
     return css
- 
+
 def get_numeric_cols(df): 
     return [col for col in df.columns if any(x in str(col) for x in ['FC3', 'FC1', 'ACT', 'ACHI'])]
- 
+
 def format_k_val(val):
     if pd.isna(val) or isinstance(val, str) or val == '': return val
     v = val / SCALE
@@ -159,7 +159,7 @@ def format_k_val(val):
         v_rounded = round(v, 2)
         return str(v_rounded) if v_rounded != 0 else "0"
     return f"{rounded_int:,}"
- 
+
 def format_percentage_html(val):
     if pd.isna(val) or isinstance(val, str) or val == '': return val
     pct_str = f"{val:.0%}"
@@ -170,11 +170,11 @@ def format_percentage_html(val):
     elif val > 1.0: return f'<span style="color: #145A32; font-style: italic;">{pct_str} <span style="{shadow}">▲</span></span>'
     elif val > 0: return f'<span style="color: #B03A2E; font-style: italic;">{pct_str} <span style="{shadow}">▼</span></span>'
     return f'<span style="font-style: italic;">{pct_str}</span>'
- 
+
 def format_percentage_html_no_trend(val):
     if pd.isna(val) or isinstance(val, str) or val == '': return val
     return f'<span style="color: #000000; font-weight: bold; font-style: italic;">{val:.0%}</span>'
- 
+
 def apply_common_styles(styler, apply_hkmc_color=False, is_export=False):
     imp = "" if is_export else " !important"
     def style_row(row):
@@ -233,7 +233,7 @@ def apply_common_styles(styler, apply_hkmc_color=False, is_export=False):
         elif hasattr(styler, 'applymap_index'): styler.applymap_index(color_index_cells, axis=0, level=0)
         
     return styler
- 
+
 def optimize_html_headers(html_str, df):
     try:
         thead_start, thead_end = html_str.find('<thead>'), html_str.find('</thead>')
@@ -259,7 +259,7 @@ def optimize_html_headers(html_str, df):
         modified_html = re.sub(r'(<th[^>]*>)\s*ACT\s*(</th>)', r'\1<span class="act-hdr" style="color: #FFFF00 !important;">ACT</span>\2', modified_html, flags=re.IGNORECASE)
         return modified_html
     except Exception: return html_str
- 
+
 def post_process_html_styles(html_str):
     if '<tbody>' not in html_str: return html_str
     def process_row(match):
@@ -281,8 +281,8 @@ def post_process_html_styles(html_str):
         return row
     parts = html_str.split('<tbody>', 1)
     return parts[0] + '<tbody>' + re.sub(r'<tr[^>]*>.*?</tr>', process_row, parts[1], flags=re.DOTALL)
- 
- 
+
+
 def parse_year(v):
     """Year 값 → 연도 숫자. 2023, 23, '2023년', 'FY23', 날짜 형식을 모두 읽음. 읽을 수 없으면 NaN"""
     if isinstance(v, (datetime.date, pd.Timestamp)): return np.nan if pd.isna(v) else float(v.year)
@@ -290,7 +290,7 @@ def parse_year(v):
     if not m: return np.nan
     y = int(m.group(1))
     return float(y + 2000 if y < 100 else y)
- 
+
 def parse_month(v):
     """Month 값 → 1-12. 1, '1월', '01', 'Jan', 날짜 형식을 모두 읽음. 읽을 수 없으면 NaN"""
     if isinstance(v, (datetime.date, pd.Timestamp)): return np.nan if pd.isna(v) else float(v.month)
@@ -298,7 +298,7 @@ def parse_month(v):
     m = re.fullmatch(r'\D*(\d{1,2})(?:\.0+)?\D*', t) or re.match(r'(?:19|20)\d{2}\D(\d{1,2})(?!\d)', t)
     if m: return float(m.group(1)) if 1 <= int(m.group(1)) <= 12 else np.nan
     return next((float(k) for k, n in MONTH_NAMES.items() if t.lower().startswith(n.lower())), np.nan)
- 
+
 def find_db_sheet(xl):
     """연도별·월별 메뉴용: 이름이 'DB'인 시트(없으면 이름에 DB가 들어간 시트, 그것도 없으면 첫 시트)와 머리글 행(기본 5행)"""
     names = [str(n) for n in xl.sheet_names]
@@ -308,7 +308,7 @@ def find_db_sheet(xl):
         rows = [i for i in range(len(head)) if str(head.iat[i, 0]).strip().lower() == 'year'] if head.shape[1] >= 26 else []
         if rows: return n, rows[0]
     return names[0], 4
- 
+
 @st.cache_data
 def load_and_preprocess(file, ym=False):
     """ym=True: 연도별·월별 메뉴용. DB 시트를 이름으로 찾고, 숫자가 아닌 Year/Month 표기도 읽음"""
@@ -327,10 +327,10 @@ def load_and_preprocess(file, ym=False):
                   'Rev. ($)', 'Rev. (€)', 'Rev. ₩', 'BIZ Type', 'Group 1', 'Group 2',
                   'Project', 'PF', 'Item', 'Source', 'KOx', 'Memo', 'CPS',
                   'EUR:USD', 'EUR:KRW', 'Business Type', 'Curr.', 'Con.']
- 
+
     if 'BIZ Type' in df.columns:
         df['BIZ Type'] = df['BIZ Type'].replace(['COMM', 'comm', 'COMMERCIAL', 'commercial'], 'COMM').fillna('Unknown')
- 
+
     df['Project'] = df['Project'].fillna('Unknown').astype(str).str.strip().replace({'nan': 'Unknown', 'None': 'Unknown', '': 'Unknown'})
     df['Con.'] = df['Con.'].fillna('').astype(str).str.strip().replace({'nan': '', 'None': ''})
     df['Group 1'] = df['Group 1'].fillna('').astype(str).str.strip().replace({'nan': '', 'None': ''})
@@ -338,18 +338,18 @@ def load_and_preprocess(file, ym=False):
     df['KOx'] = df['KOx'].fillna('').astype(str).str.strip().replace({'nan': '', 'None': ''})
     # [추가] Desc. 공백 정규화 ('26 FC1 ' 같은 값이 비교에서 빠지지 않도록)
     df['Desc.'] = df['Desc.'].astype(str).str.strip().str.replace(r'\s+', ' ', regex=True)
- 
+
     sop_dict = {}
     if len(sheets) > 1:
         df_sop = pd.read_excel(xl, sheet_name=sheets[1])
         for k, v in zip(df_sop.iloc[:, 0], df_sop.iloc[:, 3]):
             if pd.notna(k):
                 sop_dict[str(k).strip()] = v
- 
+
     raw_sop = df['Project'].map(sop_dict)
     formatted_sop = pd.to_datetime(raw_sop, errors='coerce').dt.strftime('%Y.%m')
     df['SOP'] = formatted_sop.fillna(raw_sop.fillna('').astype(str)).replace({'nan': '', 'NaT': '', 'None': ''}).str.strip()
- 
+
     if ym:
         src = df[['Year', 'Month']].copy()
         for c, parse in [('Year', parse_year), ('Month', parse_month)]:
@@ -365,16 +365,16 @@ def load_and_preprocess(file, ym=False):
     df = df.dropna(subset=['Year', 'Month'])
     for c in ['Rev. (€)', 'Rev. ($)', 'Rev. ₩', "Q'ty"]:
         df[c] = pd.to_numeric(df[c], errors='coerce').fillna(0)
- 
+
     df.loc[(df['Item'] == 'VCMS') & (df['Source'] == 'KEM-KR'), 'Business Type'] = 'Power electronics'
     df.loc[(df['Item'] == 'VCMS') & (df['Source'] == 'KOASIA'), 'Business Type'] = 'Core Business'
- 
+
     df = df.replace([np.inf, -np.inf], 0)
     df['Year'] = df['Year'].astype(int)
     df['Month'] = df['Month'].astype(int)
     df['Date'] = df['Date'].astype(str).str.replace('00:00:00', '').str.strip()
     return (df, load_info) if ym else df
- 
+
 # ==========================================
 # 3. FC 비교 기준 (핵심 규칙)
 #    - FC1 : 1~7월 운영 기준 → 1~7월 리포트는 FC1 대비만 비교
@@ -382,9 +382,9 @@ def load_and_preprocess(file, ym=False):
 #    - 연도 접두어('26')는 선택 연도에서 자동 생성 (하드코딩 제거)
 # ==========================================
 FC3_START_MONTH = 8
- 
+
 _CUR_YY = None   # 현재 보고 연도(2자리). fc_short에서 전년도 FC를 구분하는 데 사용
- 
+
 def get_fc_cols(year, month):
     """표시할 FC 목록. 마지막 항목이 달성률(ACHI)·EX-RATE 기준 FC.
     - 1~7월(FC1 기간): 전년도 FC3, 당해 FC1   예) 2026년 5월 → ['25 FC3', '26 FC1']
@@ -396,23 +396,23 @@ def get_fc_cols(year, month):
         return [f'{yy} FC1', f'{yy} FC3']
     py = str(int(year) - 1)[-2:]
     return [f'{py} FC3', f'{yy} FC1']
- 
+
 def fc_short(fc):
     """'26 FC3' -> 'FC3'. 전년도 FC는 연도를 붙여 구분: '25 FC3' -> '25 FC3'"""
     parts = str(fc).split()
     if len(parts) == 2 and _CUR_YY is not None and parts[0] != _CUR_YY: return str(fc)
     return parts[-1]
- 
+
 def achi_col(fc): return f'ACHI % ({fc_short(fc)})'     # 'ACHI % (FC3)'
 def value_cols(fcs): return list(fcs) + ['ACT']
 def achi_fcs(fcs): return list(fcs)[-1:]                # 달성률·EX-RATE 기준: 1~7월 FC1, 8~12월 FC3
 def metric_cols(fcs): return list(fcs) + ['ACT'] + [achi_col(f) for f in achi_fcs(fcs)]
- 
+
 def safe_ratio(num, den):
     if isinstance(num, pd.Series) or isinstance(den, pd.Series):
         return pd.Series(num).div(pd.Series(den)).replace([np.inf, -np.inf], 0).fillna(0)
     return num / den if den != 0 else 0.0
- 
+
 def fill_achi(target, phases, fcs):
     """target(dict 또는 Series)에 (phase, 'ACHI % (FCx)') = ACT / FCx 를 채움 (기준 FC 1개만)"""
     for p in phases:
@@ -420,27 +420,27 @@ def fill_achi(target, phases, fcs):
         for fc in achi_fcs(fcs):
             target[(p, achi_col(fc))] = safe_ratio(act, target.get((p, fc), 0))
     return target
- 
+
 def phase_labels(year, month):
     prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
     m_str, pm_str = MONTH_NAMES.get(month, f'{month}'), MONTH_NAMES.get(prev_month, f'{prev_month}')
     phases = [f'{m_str}. {year}', f'YTD {m_str}. {year}', f'{year} TTL']
     return prev_year, prev_month, f'{pm_str}. {prev_year}', phases
- 
+
 def ordered_cols(prev_label, phases, fcs):
     return [(prev_label, 'ACT')] + [(p, c) for p in phases for c in metric_cols(fcs)]
- 
+
 def current_nonzero_mask(df, phase, fcs):
     m = pd.Series(False, index=df.index)
     for c in value_cols(fcs):
         if (phase, c) in df.columns: m |= df[(phase, c)].abs() >= 0.01
     return m
- 
+
 def ex_rate_fc_for_month(year, m):
     """환산 기준 FC: 실적 월 기준으로 1~7월은 FC1 환율, 8~12월은 FC3 환율"""
     yy = str(int(year))[-2:]
     return f'{yy} FC3' if m >= FC3_START_MONTH else f'{yy} FC1'
- 
+
 def calc_ex_rate_act(df_target, target_year, target_month_list, fc_label=None):
     """ACT를 FC 환율로 환산한 금액 합계.
     [수정] 보고 월이 아니라 '각 실적 월'에 따라 환율 기준 FC를 정함 (1~7월 FC1, 8~12월 FC3)
@@ -453,30 +453,30 @@ def calc_ex_rate_act(df_target, target_year, target_month_list, fc_label=None):
         if pd.isna(kox) or kox == '': continue
         kox_df = df_target[(df_target['KOx'] == kox) & (df_target['Year'] == target_year)]
         rate_col = 'EUR:KRW' if kox in ['KOKOR', 'KEM-KR'] else 'EUR:USD'
- 
+
         def first_rate(d):
             r = pd.to_numeric(d[rate_col], errors='coerce').replace(0, np.nan).dropna()
             return r.iloc[0] if not r.empty else np.nan
- 
+
         for m in target_month_list:
             m_act_df = kox_df[(kox_df['Desc.'] == 'ACT') & (kox_df['Month'] == m)]
             act_sum = m_act_df['Rev. (€)'].sum()
             if act_sum == 0: continue
             act_rate = first_rate(m_act_df)
- 
+
             fc = ex_rate_fc_for_month(target_year, m)
             start = FC3_START_MONTH if m >= FC3_START_MONTH else 1
             fc_rate = np.nan
             for mm in range(m, start - 1, -1):          # 해당 월 → 같은 FC 구간의 직전 월 순으로 찾음
                 fc_rate = first_rate(kox_df[(kox_df['Desc.'] == fc) & (kox_df['Month'] == mm)])
                 if pd.notna(fc_rate): break
- 
+
             if pd.notna(fc_rate) and pd.notna(act_rate) and act_rate != 0:
                 total_val += act_sum * (fc_rate / act_rate)
             else:
                 total_val += act_sum
     return total_val
- 
+
 def build_ex_rate_rows(df_target, year, month, phases, fcs, base_total, index_names, pad=' '):
     """'FCx EX-RATE' 행 생성 (1~7월 보고: FC1 EX-RATE / 8~12월 보고: FC3 EX-RATE, 1행).
     환율은 실적 월별로 1~7월 FC1, 8~12월 FC3 적용(calc_ex_rate_act). 달성률 분모는 행 이름의 FC 합계."""
@@ -497,7 +497,7 @@ def build_ex_rate_rows(df_target, year, month, phases, fcs, base_total, index_na
             idx = pd.Index([label], name=index_names[0])
         rows.append(pd.DataFrame([row], index=idx))
     return rows
- 
+
 # ==========================================
 # 4. 리포트 생성 함수
 # ==========================================
@@ -506,17 +506,17 @@ def build_summary_report(df_sub, index_cols, year, month, total_label="TTL (K.�
     df_sub = df_sub.copy()
     for c in index_cols:
         df_sub[c] = df_sub[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
- 
+
     fcs = get_fc_cols(year, month)
     prev_year, prev_month, col_prev, phases = phase_labels(year, month)
     phase_curr = phases[0]
- 
+
     def get_pivot(d): return d.pivot_table(index=index_cols, columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0) if not d.empty else pd.DataFrame()
     s_prev = df_sub[(df_sub['Year'] == prev_year) & (df_sub['Month'] == prev_month) & (df_sub['Desc.'] == 'ACT')].groupby(index_cols)['Rev. (€)'].sum()
     p_curr = get_pivot(df_sub[(df_sub['Year'] == year) & (df_sub['Month'] == month)])
     p_ytd = get_pivot(df_sub[(df_sub['Year'] == year) & (df_sub['Month'] <= month)])
     p_ttl = get_pivot(df_sub[(df_sub['Year'] == year)])
- 
+
     all_indices = set()
     for p in [s_prev, p_curr, p_ytd, p_ttl]:
         if not p.empty:
@@ -525,117 +525,117 @@ def build_summary_report(df_sub, index_cols, year, month, total_label="TTL (K.�
             else:
                 all_indices.update([clean_idx_tuple((x,)) for x in p.index.tolist()])
     if not all_indices: return pd.DataFrame(), col_prev, phase_curr
- 
+
     all_indices = sorted(list(all_indices), key=lambda x: tuple(str(i) for i in x))
     current_index_names = index_names if index_names else (['CPS'] if index_cols == ['CPS'] else index_cols)
     idx = pd.MultiIndex.from_tuples(all_indices, names=current_index_names) if len(index_cols) > 1 else pd.Index([x[0] for x in all_indices], name=current_index_names[0])
- 
+
     combined_dict = {(col_prev, 'ACT'): s_prev.reindex(idx).fillna(0) if not s_prev.empty else pd.Series(0.0, index=idx)}
     for phase_name, data in zip(phases, [p_curr, p_ytd, p_ttl]):
         for c in value_cols(fcs):
             combined_dict[(phase_name, c)] = data[c].reindex(idx).fillna(0) if not data.empty and c in data.columns else pd.Series(0.0, index=idx)
     fill_achi(combined_dict, phases, fcs)
- 
+
     cols = ordered_cols(col_prev, phases, fcs)
     final_df = pd.DataFrame({k: combined_dict[k] for k in cols})
     final_df.columns = pd.MultiIndex.from_tuples(cols)
     final_df.index.names = current_index_names
- 
+
     val_cols = [c for c in final_df.columns if c[1] in value_cols(fcs)]
     final_df = final_df.loc[final_df[val_cols].abs().sum(axis=1) >= 0.01]
- 
+
     if sort_by_current_act and (phase_curr, 'ACT') in final_df.columns: final_df = final_df.sort_values(by=(phase_curr, 'ACT'), ascending=False)
- 
+
     if 'BIZ Type' in final_df.index.names:
         cats = pd.CategoricalDtype(categories=['DIRECT', 'COMM', 'Unknown'], ordered=True)
         try:
             final_df.index = final_df.index.set_levels(final_df.index.levels[0].astype(cats), level=0)
             final_df = final_df.sort_index(level=0)
         except: pass
- 
+
     total_row = fill_achi(final_df.sum(numeric_only=True), phases, fcs)
     if isinstance(final_df.index, pd.MultiIndex):
         total_idx = tuple([total_label] + [''] * (len(final_df.index.names)-1))
         t_df = pd.DataFrame([total_row], index=pd.MultiIndex.from_tuples([total_idx], names=final_df.index.names))
     else:
         t_df = pd.DataFrame([total_row], index=pd.Index([total_label], name=final_df.index.name))
- 
+
     dfs_to_concat = [final_df, t_df]
     if add_ex_rate:
         dfs_to_concat += build_ex_rate_rows(df_sub, year, month, phases, fcs, total_row, final_df.index.names, pad='')
     return pd.concat(dfs_to_concat), col_prev, phase_curr
- 
+
 def get_biz_type_detailed_report(df, year, month):
     df = df.copy()
     for c in ['BIZ Type', 'KOx']:
         df[c] = df[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
- 
+
     fcs = get_fc_cols(year, month)
     prev_year, prev_month, prev_phase_name, phase_names = phase_labels(year, month)
     cols = ordered_cols(prev_phase_name, phase_names, fcs)
- 
+
     results = []
     biz_categories = ['DIRECT', 'COMM', 'Unknown']
     for biz in biz_categories:
         biz_df = df[(df['BIZ Type'] == biz) & (df['Year'] == year)]
         p_prev_df = df[(df['BIZ Type'] == biz) & (df['Year'] == prev_year) & (df['Month'] == prev_month)]
         if biz_df.empty and p_prev_df.empty: continue
- 
+
         def piv(d): return d.pivot_table(index=['BIZ Type', 'KOx'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0) if not d.empty else pd.DataFrame()
         p_m, p_y, p_fy, p_prev = piv(biz_df[biz_df['Month'] == month]), piv(biz_df[biz_df['Month'] <= month]), piv(biz_df), piv(p_prev_df)
- 
+
         all_idx = set()
         for p in [p_m, p_y, p_fy, p_prev]:
             if not p.empty:
                 p.index = pd.MultiIndex.from_tuples([clean_idx_tuple(x) for x in p.index.tolist()], names=['BIZ Type', 'KOx'])
                 all_idx.update(p.index.tolist())
         if not all_idx: continue
- 
+
         idx = pd.MultiIndex.from_tuples(sorted(list(all_idx), key=lambda x: tuple(str(i) for i in x)), names=['BIZ Type', 'KOx'])
         p_m, p_y, p_fy, p_prev = [p.reindex(idx, fill_value=0) for p in (p_m, p_y, p_fy, p_prev)]
- 
+
         combined_dict = {(prev_phase_name, 'ACT'): p_prev.get('ACT', pd.Series(0.0, index=idx))}
         for phase_name, data in [(phase_names[0], p_m), (phase_names[1], p_y), (phase_names[2], p_fy)]:
             for c in value_cols(fcs):
                 combined_dict[(phase_name, c)] = data.get(c, pd.Series(0.0, index=idx))
         fill_achi(combined_dict, phase_names, fcs)
- 
+
         combined = pd.DataFrame({k: combined_dict[k] for k in cols}, index=idx)
         combined = combined[current_nonzero_mask(combined, phase_names[0], fcs)]
         if combined.empty: continue
         combined = combined.sort_values(by=(phase_names[0], 'ACT'), ascending=False)
- 
+
         subtotal = fill_achi(combined.sum(numeric_only=True), phase_names, fcs)
         results.append(combined)
         results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([(biz, f'{biz}_Subtotal_숨김')], names=['BIZ Type', 'KOx'])))
- 
+
     if not results: return pd.DataFrame(), phase_names[0]
- 
+
     final_df = pd.concat(results)
     grand_total = final_df[~final_df.index.get_level_values(1).str.contains('Subtotal_숨김', na=False)].sum(numeric_only=True)
     fill_achi(grand_total, phase_names, fcs)
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([('TTL (K.€)', ' ')], names=['BIZ Type', 'KOx']))
- 
+
     valid_biz_df = df[df['BIZ Type'].isin(biz_categories)]
     ex_rows = build_ex_rate_rows(valid_biz_df, year, month, phase_names, fcs, grand_total, ['BIZ Type', 'KOx'])
     return pd.concat([final_df, grand_row] + ex_rows), phase_names[0]
- 
+
 def get_core_biz_summary_report(df, year, month):
     fcs = get_fc_cols(year, month)
     prev_year, prev_month, prev_phase_name, phase_names = phase_labels(year, month)
     cols = ordered_cols(prev_phase_name, phase_names, fcs)
- 
+
     df_core = df[df['Business Type'].str.contains("Core", case=False, na=False)].copy()
     if df_core.empty: return pd.DataFrame(), phase_names[0]
- 
+
     df_core['Cust. GR'] = df_core['Group 1'].replace({'HYU': 'HKMC', 'KIA': 'HKMC', 'GM': 'GM'})
     for c in ['Cust. GR', 'KOx']:
         df_core[c] = df_core[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
- 
+
     results = []
     unique_grs = [g for g in ['HKMC', 'GM'] if g in df_core['Cust. GR'].values]
     unique_grs += [g for g in df_core['Cust. GR'].dropna().unique() if g not in ['HKMC', 'GM'] and g != '']
- 
+
     for gr in unique_grs:
         gr_df = df_core[df_core['Cust. GR'] == gr]
         def piv(d): return d.pivot_table(index=['Cust. GR', 'KOx'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0)
@@ -643,59 +643,59 @@ def get_core_biz_summary_report(df, year, month):
         p_y = piv(gr_df[(gr_df['Year'] == year) & (gr_df['Month'] <= month)])
         p_fy = piv(gr_df[gr_df['Year'] == year])
         p_prev = piv(gr_df[(gr_df['Year'] == prev_year) & (gr_df['Month'] == prev_month)])
- 
+
         all_idx = set()
         for p in [p_m, p_y, p_fy, p_prev]:
             if not p.empty:
                 p.index = pd.MultiIndex.from_tuples([clean_idx_tuple(x) for x in p.index.tolist()], names=['Cust. GR', 'KOx'])
                 all_idx.update(p.index.tolist())
         if not all_idx: continue
- 
+
         order_map = {'KOASIA': 1, 'KOKOR': 2, 'KOIN': 3, 'KOA': 4}
         idx_list = sorted(list(all_idx), key=lambda x: (order_map.get(str(x[1]), 99), str(x[1])))
         idx = pd.MultiIndex.from_tuples(idx_list, names=['Cust. GR', 'KOx'])
- 
+
         combined_dict = {(prev_phase_name, 'ACT'): p_prev.reindex(idx, fill_value=0).get('ACT', pd.Series(0.0, index=idx))}
         for phase_name, data in [(phase_names[0], p_m), (phase_names[1], p_y), (phase_names[2], p_fy)]:
             data = data.reindex(idx, fill_value=0)
             for c in value_cols(fcs): combined_dict[(phase_name, c)] = data.get(c, pd.Series(0.0, index=idx))
         fill_achi(combined_dict, phase_names, fcs)
- 
+
         combined = pd.DataFrame({k: combined_dict[k] for k in cols}, index=idx)
         combined = combined[current_nonzero_mask(combined, phase_names[0], fcs)]
         if combined.empty: continue
- 
+
         subtotal = fill_achi(combined.sum(numeric_only=True), phase_names, fcs)
         results.append(combined)
         subtotal_idx_name = 'HYU_소계' if gr == 'HKMC' else 'GM_소계'
         results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([('', subtotal_idx_name)], names=['Cust. GR', 'KOx'])))
- 
+
     if not results: return pd.DataFrame(), phase_names[0]
- 
+
     final_df = pd.concat(results)
     grand_total = final_df[final_df.index.get_level_values(1).str.contains('소계', na=False)].sum(numeric_only=True)
     fill_achi(grand_total, phase_names, fcs)
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([('Core Biz Rev. TTL (K.€)', ' ')], names=['Cust. GR', 'KOx']))
- 
+
     ex_rows = build_ex_rate_rows(df_core, year, month, phase_names, fcs, grand_total, ['Cust. GR', 'KOx'])
     return pd.concat([final_df, grand_row] + ex_rows), phase_names[0]
- 
+
 def get_biz_report(df, biz_type, year, month):
     df = df.copy()
     for c in ['Project', 'Con.', 'SOP', 'Group 1', 'Group 2']:
         if c in df.columns:
             df[c] = df[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
     df['Project'] = df['Project'].replace({'': 'Unknown'})
- 
+
     fcs = get_fc_cols(year, month)
     prev_year, prev_month, prev_phase_name, phase_names = phase_labels(year, month)
     cols = ordered_cols(prev_phase_name, phase_names, fcs)
     idx_names = ['Cust. GR', 'Project', 'Con.', 'SOP']
- 
+
     biz_mask = df['Business Type'].str.contains(biz_type, case=False, na=False)
     df_biz = df[biz_mask & (df['Year'] == year)].copy()
     brands = ['HYU', 'KIA'] if biz_type == 'Power' else ['HYU', 'KIA', 'GM']
- 
+
     results = []
     for brand in brands:
         if brand == 'GM':
@@ -711,32 +711,32 @@ def get_biz_report(df, biz_type, year, month):
             subtotal = pd.Series({k: sd[k] for k in cols})
             results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([(brand, f'{brand}_소계', '', '')], names=idx_names)))
             continue
- 
+
         brand_df = df_biz[df_biz['Group 2'] == brand].copy()
         prev_mask = biz_mask & (df['Year'] == prev_year) & (df['Month'] == prev_month) & (df['Group 2'] == brand)
         df_prev_brand = df[prev_mask].copy()
         if brand_df.empty and df_prev_brand.empty: continue
- 
+
         def piv(d): return d.pivot_table(index=['Project', 'Con.', 'SOP'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0) if not d.empty else pd.DataFrame()
         p_m, p_y, p_fy, p_prev = piv(brand_df[brand_df['Month'] == month]), piv(brand_df[brand_df['Month'] <= month]), piv(brand_df), piv(df_prev_brand)
- 
+
         all_idx = set()
         for p in [p_prev, p_m, p_y, p_fy]:
             if not p.empty:
                 p.index = pd.MultiIndex.from_tuples([clean_idx_tuple(x) for x in p.index.tolist()], names=['Project', 'Con.', 'SOP'])
                 all_idx.update(p.index.tolist())
         if not all_idx: continue
- 
+
         idx = pd.MultiIndex.from_tuples(sorted(list(all_idx), key=lambda x: tuple(str(i) for i in x)), names=['Project', 'Con.', 'SOP'])
         p_prev, p_m, p_y, p_fy = [p.reindex(idx, fill_value=0) for p in (p_prev, p_m, p_y, p_fy)]
- 
+
         combined_dict = {(prev_phase_name, 'ACT'): p_prev['ACT'] if 'ACT' in p_prev.columns else pd.Series(0.0, index=idx)}
         for phase_name, data in [(phase_names[0], p_m), (phase_names[1], p_y), (phase_names[2], p_fy)]:
             for c in value_cols(fcs):
                 combined_dict[(phase_name, c)] = data[c] if c in data.columns else pd.Series(0.0, index=idx)
         fill_achi(combined_dict, phase_names, fcs)
         combined = pd.DataFrame({k: combined_dict[k] for k in cols}, index=idx)
- 
+
         # Core Biz HYU/KIA: 당월 ACT가 OTHERS_THRESHOLD 미만인 항목은 Others로 합산
         if "Core" in biz_type and brand in ['HYU', 'KIA']:
             curr_act = combined[(phase_names[0], 'ACT')]
@@ -757,23 +757,23 @@ def get_biz_report(df, biz_type, year, month):
             combined = combined[current_nonzero_mask(combined, phase_names[0], fcs)]
             if not combined.empty:
                 combined = combined.sort_values(by=(phase_names[0], 'ACT'), ascending=False)
- 
+
         if combined.empty: continue
- 
+
         subtotal = fill_achi(combined.sum(numeric_only=True), phase_names, fcs)
         combined.index = pd.MultiIndex.from_tuples([(brand, p, c, s) for p, c, s in combined.index], names=idx_names)
         results.append(combined)
         results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([(brand, f'{brand}_소계', '', '')], names=idx_names)))
- 
+
     if not results: return pd.DataFrame(), phase_names
     final_df = pd.concat(results)
- 
+
     grand_total = final_df[final_df.index.get_level_values(1).str.contains('소계', na=False)].sum(numeric_only=True)
     fill_achi(grand_total, phase_names, fcs)
     grand_label = f'{BIZ_CONFIG.get(biz_type, biz_type)} Rev. TTL (K.€)'
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([(f'GRAND_TOTAL_MERGE_START{grand_label}', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL')], names=idx_names))
     return pd.concat([final_df, grand_row]), phase_names
- 
+
 def get_others_detail_report(df, biz_type, year, month):
     """[추가] Sales Revenue 표에서 HYU/KIA별 'Others'로 합쳐져 보이지 않던 프로젝트 상세.
     get_biz_report와 같은 기준(당월 ACT < OTHERS_THRESHOLD, 또는 프로젝트명이 'Others')으로 골라
@@ -783,20 +783,20 @@ def get_others_detail_report(df, biz_type, year, month):
         if c in df.columns:
             df[c] = df[c].fillna('').astype(str).str.strip().replace({'nan': '', 'NaT': '', 'None': ''})
     df['Project'] = df['Project'].replace({'': 'Unknown'})
- 
+
     fcs = get_fc_cols(year, month)
     prev_year, prev_month, prev_phase_name, phase_names = phase_labels(year, month)
     cols = ordered_cols(prev_phase_name, phase_names, fcs)
     idx_names = ['Cust. GR', 'Project', 'Con.', 'SOP']
     biz_mask = df['Business Type'].str.contains(biz_type, case=False, na=False)
     df_biz = df[biz_mask & (df['Year'] == year)].copy()
- 
+
     results = []
     for brand in ['HYU', 'KIA']:
         brand_df = df_biz[df_biz['Group 2'] == brand].copy()
         df_prev_brand = df[biz_mask & (df['Year'] == prev_year) & (df['Month'] == prev_month) & (df['Group 2'] == brand)].copy()
         if brand_df.empty and df_prev_brand.empty: continue
- 
+
         def piv(d): return d.pivot_table(index=['Project', 'Con.', 'SOP'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0) if not d.empty else pd.DataFrame()
         p_m, p_y, p_fy, p_prev = piv(brand_df[brand_df['Month'] == month]), piv(brand_df[brand_df['Month'] <= month]), piv(brand_df), piv(df_prev_brand)
         all_idx = set()
@@ -807,14 +807,14 @@ def get_others_detail_report(df, biz_type, year, month):
         if not all_idx: continue
         idx = pd.MultiIndex.from_tuples(sorted(list(all_idx), key=lambda x: tuple(str(i) for i in x)), names=['Project', 'Con.', 'SOP'])
         p_prev, p_m, p_y, p_fy = [p.reindex(idx, fill_value=0) for p in (p_prev, p_m, p_y, p_fy)]
- 
+
         combined_dict = {(prev_phase_name, 'ACT'): p_prev['ACT'] if 'ACT' in p_prev.columns else pd.Series(0.0, index=idx)}
         for phase_name, data in [(phase_names[0], p_m), (phase_names[1], p_y), (phase_names[2], p_fy)]:
             for c in value_cols(fcs):
                 combined_dict[(phase_name, c)] = data[c] if c in data.columns else pd.Series(0.0, index=idx)
         fill_achi(combined_dict, phase_names, fcs)
         combined = pd.DataFrame({k: combined_dict[k] for k in cols}, index=idx)
- 
+
         is_explicit_others = pd.Series([str(x[0]).strip().lower() == 'others' for x in combined.index], index=combined.index)
         if "Core" in biz_type:
             oth_mask = (combined[(phase_names[0], 'ACT')] < OTHERS_THRESHOLD) | is_explicit_others   # get_biz_report와 동일 기준
@@ -825,12 +825,12 @@ def get_others_detail_report(df, biz_type, year, month):
         oth = oth[oth[val_cols].abs().sum(axis=1) >= 0.01]
         if oth.empty: continue
         oth = oth.sort_values(by=[(phase_names[0], 'ACT'), (phase_names[1], 'ACT')], ascending=False)
- 
+
         subtotal = fill_achi(oth.sum(numeric_only=True), phase_names, fcs)
         oth.index = pd.MultiIndex.from_tuples([(brand, p, c, s) for p, c, s in oth.index], names=idx_names)
         results.append(oth)
         results.append(pd.DataFrame([subtotal], index=pd.MultiIndex.from_tuples([(brand, f'{brand}_소계', '', '')], names=idx_names)))
- 
+
     if not results: return pd.DataFrame(), phase_names
     final_df = pd.concat(results)
     grand_total = final_df[final_df.index.get_level_values(1).str.contains('소계', na=False)].sum(numeric_only=True)
@@ -838,9 +838,9 @@ def get_others_detail_report(df, biz_type, year, month):
     grand_label = f'{BIZ_CONFIG.get(biz_type, biz_type)} Others TTL (K.€)'
     grand_row = pd.DataFrame([grand_total], index=pd.MultiIndex.from_tuples([(f'GRAND_TOTAL_MERGE_START{grand_label}', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL', 'GRAND_TOTAL_MERGE_DEL')], names=idx_names))
     return pd.concat([final_df, grand_row]), phase_names
- 
+
 TREND_GROUP_COL = 'Group 2'   # Sales Revenue Trend 집계 기준 (기존 CPS → Group 2)
- 
+
 def build_trend_report(df, end_year, end_month, group_col=TREND_GROUP_COL):
     months, curr_y, curr_m = [], end_year, end_month
     for _ in range(12):
@@ -848,17 +848,17 @@ def build_trend_report(df, end_year, end_month, group_col=TREND_GROUP_COL):
         curr_m -= 1
         if curr_m == 0: curr_m, curr_y = 12, curr_y - 1
     months.reverse()
- 
+
     df_act = df[df['Desc.'] == 'ACT'].copy()
     df_act[group_col] = df_act[group_col].fillna('').astype(str).str.strip().replace({'': '(미지정)', 'nan': '(미지정)', 'None': '(미지정)'})
     grp_list = sorted(df_act[group_col].unique().tolist())
- 
+
     pivot_data = {}
     for y, m in months:
         col_name = f"{MONTH_NAMES[m]}.{str(y)[-2:]}"
         temp_df = df_act[(df_act['Year'] == y) & (df_act['Month'] == m)]
         pivot_data[col_name] = temp_df.groupby(group_col)['Rev. (€)'].sum()
- 
+
     trend_df = pd.DataFrame(pivot_data).reindex(grp_list).fillna(0)
     trend_df = trend_df.loc[(trend_df.sum(axis=1) != 0)]
     trend_df.loc['TTL (K.€)'] = trend_df.sum(numeric_only=True)
@@ -866,7 +866,7 @@ def build_trend_report(df, end_year, end_month, group_col=TREND_GROUP_COL):
     trend_df.index.name = group_col
     trend_df.columns = [col.strip() for col in trend_df.columns.values]
     return trend_df
- 
+
 def render_html_view(df, phase_curr, apply_color=False, is_biz=False):
     table_id = f"table_{uuid.uuid4().hex[:8]}"
     df_display = df.replace(0, '')
@@ -878,13 +878,13 @@ def render_html_view(df, phase_curr, apply_color=False, is_biz=False):
     styler = apply_common_styles(styler, apply_hkmc_color=apply_color)
     html_str = post_process_html_styles(optimize_html_headers(styler.to_html(), df))
     return U(f'{get_dynamic_highlight_css(table_id, df, phase_curr)}<div id="{table_id}" class="table-container">{html_str}</div>')
- 
+
 def render_biz_html_table(df, phase_curr, apply_color=False):
     return render_html_view(df, phase_curr, apply_color=apply_color, is_biz=True)
- 
+
 def get_zero_act_projects(df, year, month, fc):
     """당월 최신 FC(달성률 기준 FC) 금액은 있는데 ACT이 0(또는 행 없음)인 프로젝트 목록.
-    반환: 인덱스(구분, Group 2, Project, Item), 값 열 [fc] — FC 금액 큰 순. 엑셀 시트에 그대로 사용."""
+    반환: 인덱스(구분, Group 2, Project, SOP, Item), 값 열 [fc] — FC 금액 큰 순. 엑셀 시트에 그대로 사용."""
     keys = ['Business Type', 'Group 2', 'Project']
     d = df[(df['Year'] == year) & (df['Month'] == month) & (df['Desc.'].isin([fc, 'ACT']))].copy()
     if d.empty: return pd.DataFrame()
@@ -901,15 +901,19 @@ def get_zero_act_projects(df, year, month, fc):
              .agg(lambda x: ', '.join(sorted(set(x)))))
     out = pv.join(items).reset_index()
     out['Item'] = out['Item'].fillna('')
+    # SOP: 업로드 파일 두 번째 시트(프로젝트 → SOP)에서 읽어 둔 값. 없으면 '-'
+    sop = (df[['Project', 'SOP']].assign(Project=lambda x: x['Project'].fillna('').astype(str).str.strip())
+           .query("SOP != ''").drop_duplicates('Project').set_index('Project')['SOP']) if 'SOP' in df.columns else pd.Series(dtype=str)
+    out['SOP'] = out['Project'].map(sop).fillna('').astype(str).str.strip().replace({'': '-', 'nan': '-'})
     out['Business Type'] = out['Business Type'].map(
         lambda v: 'PE' if 'power' in v.lower() else ('Core' if 'core' in v.lower() else v))
     out = out.sort_values(fc, ascending=False)
-    out = out.rename(columns={'Business Type': '구분'}).set_index(['구분', 'Group 2', 'Project', 'Item'])
+    out = out.rename(columns={'Business Type': '구분'}).set_index(['구분', 'Group 2', 'Project', 'SOP', 'Item'])
     out.columns.name = None
     return out
- 
+
 def render_zero_act_table(df):
-    """한 줄 머리글의 간단한 목록 표 (No. · 구분 · Group 2 · Project · Item · FC 금액 + 합계 행)"""
+    """한 줄 머리글의 간단한 목록 표 (No. · 구분 · Group 2 · Project · SOP · Item · FC 금액 + 합계 행)"""
     table_id = f"table_{uuid.uuid4().hex[:8]}"
     fc = df.columns[0]
     flat = df.reset_index()
@@ -923,17 +927,17 @@ def render_zero_act_table(df):
     styler = (flat.style.format({vcol: format_k_val}, na_rep='').hide(axis='index')
               .set_table_attributes('class="report-table zero-act-table"'))
     styler.set_properties(subset=[vcol], **{'text-align': 'right', 'padding-right': '10px'})
-    styler.set_properties(subset=['No.'], **{'text-align': 'center'})
+    styler.set_properties(subset=['No.', 'SOP'], **{'text-align': 'center'})
     styler.set_properties(subset=['구분', 'Group 2', 'Project', 'Item'], **{'text-align': 'left', 'padding-left': '8px'})
     html_str = post_process_html_styles(apply_common_styles(styler, apply_hkmc_color=False).to_html())
     css = (f"<style>#{table_id} {{ width: fit-content !important; min-width: 0 !important; max-width: 100%; }}"
            f" #{table_id} .zero-act-table {{ width: auto !important; min-width: 560px; }}"
            f" #{table_id} .zero-act-table td, #{table_id} .zero-act-table th {{ padding: 4px 10px !important; }}</style>")
     return U(f'{css}<div id="{table_id}" class="table-container">{html_str}</div>')
- 
+
 def zero_act_caption(df, fc):
     return U(f"당월 {fc} 계획이 있으나 ACT이 없는 프로젝트 {len(df)}건 · 합계 {df[fc].sum() / SCALE:,.0f} K€")
- 
+
 def render_trend_html_table(df, apply_color=False):
     table_id = f"table_{uuid.uuid4().hex[:8]}"
     # 인덱스 이름(Group 2)을 월 머리글과 같은 줄에 두어 머리글이 두 줄로 끊겨 보이지 않게 함
@@ -945,25 +949,25 @@ def render_trend_html_table(df, apply_color=False):
     styler.set_properties(**{'text-align': 'right'})
     html_str = post_process_html_styles(apply_common_styles(styler, apply_hkmc_color=apply_color).to_html())
     return U(f'{get_trend_highlight_css(table_id)}<div id="{table_id}" class="table-container">{html_str}</div>')
- 
+
 def build_fc_vs_act_chart(raw_df, year, month):
     """당월 CPS별 FC vs ACT 차트. 1~7월: FC1 vs ACT / 8~12월: FC1·FC3 vs ACT"""
     fcs = get_fc_cols(year, month)
     df_c = raw_df[(raw_df['Year'] == year) & (raw_df['Month'] == month) & (raw_df['Desc.'].isin(value_cols(fcs)))]
     if df_c.empty: return None
- 
+
     cps_pivot = df_c.pivot_table(index='CPS', columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0).reset_index()
     proj_pivot = df_c.pivot_table(index=['CPS', 'Project'], columns='Desc.', values='Rev. (€)', aggfunc='sum').fillna(0).reset_index()
     for c in value_cols(fcs):
         if c not in cps_pivot.columns: cps_pivot[c] = 0.0
         if c not in proj_pivot.columns: proj_pivot[c] = 0.0
- 
+
     def diff_html(act_k, fc_k, name):
         diff = act_k - fc_k
         pct = f"{diff / fc_k * 100:+.1f}%" if fc_k != 0 else ("+100.0%" if act_k > 0 else "N/A")
         color = 'darkred' if diff < 0 else 'darkblue'
         return f"<span style='color: {color};'>vs {name} {diff:+,.0f} K.€ ({pct})</span>"
- 
+
     hover = {c: [] for c in value_cols(fcs)}
     for cps in cps_pivot['CPS']:
         cps_data = proj_pivot[proj_pivot['CPS'] == cps]
@@ -985,7 +989,7 @@ def build_fc_vs_act_chart(raw_df, year, month):
             hover['ACT'].append("<br>".join(lines))
         else:
             hover['ACT'].append("<br><b>[No ACT Data]</b>")
- 
+
     colors = {fcs[0]: '#c7c7c7', 'ACT': '#1f77b4'}
     if len(fcs) > 1: colors[fcs[1]] = '#8ea9db'
     bars = []
@@ -1004,8 +1008,8 @@ def build_fc_vs_act_chart(raw_df, year, month):
                       margin=dict(l=20, r=20, t=50, b=20),
                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
     return unitize_fig(fig)
- 
- 
+
+
 # ==========================================
 # 5. 보고서 레이어: 요약 KPI / 자동 코멘트 / 엑셀·HTML 내보내기
 # ==========================================
@@ -1028,7 +1032,7 @@ def build_kpi_summary(raw_df, year, month):
             row[achi_col(fc)] = safe_ratio(act, v)
         rows.append(row)
     return pd.DataFrame(rows).set_index('구간')
- 
+
 def build_gap_table(raw_df, year, month, by, fc, ytd=False):
     d = raw_df[(raw_df['Year'] == year) & ((raw_df['Month'] <= month) if ytd else (raw_df['Month'] == month))]
     d = d[d['Desc.'].isin([fc, 'ACT'])]
@@ -1039,9 +1043,9 @@ def build_gap_table(raw_df, year, month, by, fc, ytd=False):
     p['GAP'] = p['ACT'] - p[fc]
     p = p[(p[fc].abs() + p['ACT'].abs()) > 0]
     return p.sort_values('GAP')
- 
+
 def _fmt_k(v): return f"{v / SCALE:+,.0f}K€"
- 
+
 def build_commentary(raw_df, year, month, top_n=3):
     """보고용 자동 코멘트. 각 비교 FC마다 전체 → CPS → 프로젝트 순으로 차이를 요약"""
     fcs = get_fc_cols(year, month)
@@ -1055,12 +1059,12 @@ def build_commentary(raw_df, year, month, top_n=3):
             s = fc_short(fc)
             parts.append(f"{s} 대비 {_fmt_k(kpi.loc[p, f'GAP vs {s}'])} (달성률 {kpi.loc[p, achi_col(fc)]:.0%})")
         lines.append(", ".join(parts))
- 
+
     def top_items(g, positive):
         g = g[g['GAP'].abs() >= 0.5 * SCALE]   # 0.5K 미만 차이는 코멘트에서 제외
         g = g[g['GAP'] > 0].sort_values('GAP', ascending=False) if positive else g[g['GAP'] < 0].sort_values('GAP')
         return ", ".join(f"{i} {_fmt_k(r['GAP'])}" for i, r in g.head(top_n).iterrows()) or "없음"
- 
+
     for fc in fcs:
         s = fc_short(fc)
         for by, by_label in [('CPS', 'CPS'), ('Project', '프로젝트')]:
@@ -1068,7 +1072,7 @@ def build_commentary(raw_df, year, month, top_n=3):
             if g.empty: continue
             lines.append(f"[당월 {s} 대비 · {by_label}] 초과: {top_items(g, True)} / 미달: {top_items(g, False)}")
     return lines
- 
+
 def render_kpi_tiles(kpi, year, month):
     fcs = get_fc_cols(year, month)
     for p in kpi.index[:2]:
@@ -1079,19 +1083,19 @@ def render_kpi_tiles(kpi, year, month):
             s = fc_short(fc)
             cols[i].metric(f"{s} 대비 달성률", f"{kpi.loc[p, achi_col(fc)]:.0%}",
                            delta=U(f"{kpi.loc[p, f'GAP vs {s}'] / SCALE:+,.0f} K€"))
- 
+
 def kpi_to_display(kpi):
     out = kpi.copy()
     for c in out.columns:
         out[c] = out[c].map(lambda v: f"{v:.0%}") if 'ACHI' in c else out[c].map(lambda v: f"{v / SCALE:,.0f}")
     return out
- 
+
 def _export_label(v):
     s = str(v)
     s = s.replace('GRAND_TOTAL_MERGE_START', '').replace('GRAND_TOTAL_MERGE_DEL', '')
     s = re.sub(r'_Subtotal_숨김$', ' 소계', s)
     return U(s.replace('_소계', ' 소계'))
- 
+
 def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
     """보고용 엑셀: 1) Summary 시트(KPI+코멘트) 2) 각 리포트 시트
     - 숫자를 문자열이 아닌 숫자(K€)로 저장 → 엑셀에서 바로 합계·차트 가능
@@ -1106,7 +1110,7 @@ def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
         f_pct = wb.add_format({'num_format': '0%', 'border': 1})
         f_idx = wb.add_format({'bold': True, 'border': 1, 'font_color': '#002060'})
         f_txt = wb.add_format({'text_wrap': True, 'valign': 'top'})
- 
+
         ws = wb.add_worksheet('Summary')
         writer.sheets['Summary'] = ws
         fcs = get_fc_cols(year, month)
@@ -1124,7 +1128,7 @@ def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
             ws.merge_range(k, 0, k, 10, U(f"• {line}"), f_txt)
             ws.set_row(k, 30)
         ws.set_column(0, 0, 18); ws.set_column(1, len(kpi.columns), 14)
- 
+
         for sheet_name, original_df in df_dict.items():
             df = original_df.copy()
             if isinstance(df.index, pd.MultiIndex):
@@ -1139,7 +1143,7 @@ def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
                 df.index = pd.MultiIndex.from_tuples([tuple(relabel(x) for x in t) for t in df.index], names=df.index.names) \
                     if isinstance(df.index, pd.MultiIndex) else pd.Index([relabel(x) for x in df.index], name=df.index.name)
             df[val_cols] = df[val_cols].apply(pd.to_numeric, errors='coerce') / (1.0 if raw else SCALE)
- 
+
             styler = df.style
             styler = apply_common_styles(styler, apply_hkmc_color=True, is_export=True)
             if val_cols: styler = styler.set_properties(subset=val_cols, **{'number-format': '#,##0'})
@@ -1162,9 +1166,9 @@ def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
                 for k, line in enumerate(comment_plain(notes[sheet_name]), r0 + 1):
                     w.write(k, 0, U(line))
     return output.getvalue()
- 
- 
- 
+
+
+
 # ==========================================
 # 5-2. 동적 분석 기능: 필터 / 드릴다운 / 워터폴 / 누적 진도 / 인터랙티브 표
 # ==========================================
@@ -1175,7 +1179,7 @@ FILTER_DEFS = [  # (컬럼, 사이드바 라벨)
     ('Group 2', '고객 (HYU/KIA/GM…)'),
     ('KOx', '법인 (KOx)'),
 ]
- 
+
 def render_filters(raw_df):
     """사이드바 공통 필터. 아무것도 고르지 않으면 전체. 반환: (필터된 df, 적용된 필터 설명)"""
     st.sidebar.markdown("### 🔎 공통 필터")
@@ -1191,7 +1195,7 @@ def render_filters(raw_df):
         for col, _ in FILTER_DEFS: st.session_state.pop(f"flt_{col}", None)
         st.rerun()
     return df, applied
- 
+
 def _fc_act_pivot(df, year, month, by, fcs, ytd=False):
     d = df[(df['Year'] == year) & ((df['Month'] <= month) if ytd else (df['Month'] == month))]
     d = d[d['Desc.'].isin(value_cols(fcs))]
@@ -1205,7 +1209,7 @@ def _fc_act_pivot(df, year, month, by, fcs, ytd=False):
     for fc in achi_fcs(fcs):
         p[achi_col(fc)] = safe_ratio(p['ACT'], p[fc])
     return p[(p[value_cols(fcs)].abs().sum(axis=1)) > 0].sort_values('ACT', ascending=False)
- 
+
 def build_project_drill(df, year, month, cps, ytd=False, top_n=15):
     """선택 CPS의 프로젝트별 FC vs ACT (가로 막대) + 표"""
     fcs = get_fc_cols(year, month)
@@ -1225,7 +1229,7 @@ def build_project_drill(df, year, month, cps, ytd=False, top_n=15):
                       plot_bgcolor='rgba(0,0,0,0)', margin=dict(l=20, r=20, t=50, b=20),
                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
     return unitize_fig(fig), p
- 
+
 def build_gap_waterfall(df, year, month, fc, by='CPS', ytd=False, top_n=8):
     """FC 합계 → 항목별 차이(GAP) → ACT 합계 워터폴. top_n 밖의 항목은 '기타'로 합산"""
     p = build_gap_table(df, year, month, by, fc, ytd=ytd)
@@ -1254,7 +1258,7 @@ def build_gap_waterfall(df, year, month, fc, by='CPS', ytd=False, top_n=8):
                       height=380, plot_bgcolor='rgba(0,0,0,0)', showlegend=False,
                       yaxis=dict(showgrid=True, gridcolor='#e6e6e6'), margin=dict(l=20, r=20, t=50, b=20))
     return unitize_fig(fig)
- 
+
 def build_cumulative_chart(df, year, month):
     """1~12월 누적: ACT(선택 월까지) vs FC1 누적 vs FC3 누적(8~12월 선택 시)"""
     fcs = get_fc_cols(year, month)
@@ -1282,7 +1286,7 @@ def build_cumulative_chart(df, year, month):
                       yaxis=dict(showgrid=True, gridcolor='#e6e6e6'), margin=dict(l=20, r=20, t=50, b=20),
                       legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
     return unitize_fig(fig)
- 
+
 def to_interactive_frame(df):
     """리포트 표를 정렬·검색 가능한 평면 표(K€, %)로 변환"""
     out = df.copy()
@@ -1301,13 +1305,13 @@ def to_interactive_frame(df):
             out[c] = (out[c] / SCALE).round(0)
             cfg[c] = st.column_config.NumberColumn(c, format="localized")
     return out, cfg
- 
- 
+
+
 # ==========================================
 # 5-3. [추가] 월별 ACT·FC 콤보 차트 / Sales Revenue 설명란 / 엑셀 실제값 시트
 # ==========================================
 RAW_VALUE_SHEETS = {'PE_Biz_Detailed', 'Core_Biz_Detailed'}   # 엑셀에 K€가 아닌 실제값(€)으로 저장할 시트
- 
+
 def build_monthly_combo_chart(df, year, month):
     """1~12월 ACT vs 해당 월 기준 FC(1~7월 FC1, 8~12월 FC3) 막대 + 월 달성률 선"""
     from plotly.subplots import make_subplots
@@ -1326,7 +1330,7 @@ def build_monthly_combo_chart(df, year, month):
     ref = pd.Series(ref_vals, index=months) / SCALE
     act = (piv['ACT'] / SCALE).where(pd.Series(months, index=months) <= month)
     achi = [(act[m] / ref[m]) if (m <= month and ref[m] != 0) else None for m in months]
- 
+
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     # FC는 한 막대로(월마다 기준 FC 색상), 범례는 FC1/FC3 각각 표시
     colors = ['#c7c7c7' if n == 'FC1' else '#8ea9db' for n in ref_names]
@@ -1353,9 +1357,9 @@ def build_monthly_combo_chart(df, year, month):
     fig.update_yaxes(showgrid=True, gridcolor='#e6e6e6', range=[0, bar_max * 1.75], secondary_y=False)
     fig.update_yaxes(showgrid=False, showticklabels=False, zeroline=False, range=[lo - 1.8 * span, hi + 0.35 * span], secondary_y=True)
     return unitize_fig(fig)
- 
+
 def _kc(v): return f"{v / SCALE:+,.0f}K.€"
- 
+
 def _biz_month_scope(df, biz_type, year, month):
     """Sales Revenue 표와 같은 범위 (PE: HYU/KIA, Core: HYU/KIA + GM)의 당월 데이터"""
     d = df[df['Business Type'].str.contains(biz_type, case=False, na=False) & (df['Year'] == year) & (df['Month'] == month)].copy()
@@ -1366,7 +1370,7 @@ def _biz_month_scope(df, biz_type, year, month):
     if biz_type == 'Power': return d[hk]
     gm = (d['Project'] == 'GM') | (d['Group 1'] == 'GM') | (d['Group 2'] == 'GM')
     return d[hk | gm]
- 
+
 def _project_gap(d, fc):
     d = d[d['Desc.'].isin([fc, 'ACT'])]
     if d.empty: return pd.DataFrame(columns=[fc, 'ACT', 'GAP'])
@@ -1375,7 +1379,7 @@ def _project_gap(d, fc):
         if c not in p.columns: p[c] = 0.0
     p['GAP'] = p['ACT'] - p[fc]
     return p[(p[fc].abs() + p['ACT'].abs()) > 0]
- 
+
 def _pick_drivers(gaps, positive, share=0.8, max_n=5, min_abs=None):
     """달성률을 가장 잘 설명하는 상위 프로젝트: 해당 방향 합계의 share(80%)를 설명할 때까지, 최대 max_n개"""
     s = gaps[gaps > 0].sort_values(ascending=False) if positive else gaps[gaps < 0].sort_values()
@@ -1385,9 +1389,9 @@ def _pick_drivers(gaps, positive, share=0.8, max_n=5, min_abs=None):
         out.append((k, v)); cum += v
         if len(out) >= max_n or abs(cum) >= abs(total) * share: break
     return out
- 
+
 def _line(k, v, fs): return f"{k}: {_kc(v)}, {fs}대비 매출 {'증가' if v > 0 else '감소'}"
- 
+
 def build_core_comment(df, year, month):
     fc = get_fc_cols(year, month)[-1]; fs = fc_short(fc)
     p = _project_gap(_biz_month_scope(df, 'Core', year, month), fc)
@@ -1402,10 +1406,10 @@ def build_core_comment(df, year, month):
         lines.append(f"*{'증가분을 일부 상쇄한 감소' if up else '감소분을 일부 상쇄한 증가'}*")
         lines += [_line(k, v, fs) for k, v in off]
     return lines
- 
+
 PE_ITEM_GROUPS = [('ICCU1 & VCMS', ['ICCU1', 'VCMS'], True),   # True: 모든 프로젝트 설명
                   ('ICCU2', ['ICCU2'], False)]                 # False: 주요 기여 프로젝트만
- 
+
 def build_pe_comment(df, year, month):
     fc = get_fc_cols(year, month)[-1]; fs = fc_short(fc)
     d = _biz_month_scope(df, 'Power', year, month)
@@ -1441,7 +1445,7 @@ def build_pe_comment(df, year, month):
                 lines.append(f"*{'일부 상쇄(감소)' if up else '일부 상쇄(증가)'}*")
                 lines += [pline(k, v) for k, v in off]
     return lines
- 
+
 def render_comment_box(lines):
     if not lines: return ""
     with st.container(border=True):
@@ -1449,9 +1453,9 @@ def render_comment_box(lines):
         st.markdown("📝 **설명**  \n" + "  \n".join(lines))
     body = "<br>".join(re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<i>\1</i>', l)) for l in lines)
     return f'<div style="border:1px solid #8ea9db; border-radius:6px; padding:8px 12px; margin:-6px 0 14px 0; font-size:12px; line-height:1.6;"><b>📝 설명</b><br>{body}</div>'
- 
+
 def comment_plain(lines): return [U(re.sub(r'\*+', '', l)) for l in lines]
- 
+
 # ==========================================
 # 5-1. [추가] 연도별·월별 매출 분석 메뉴
 #    - DB 시트 Year 열에 있는 모든 연도의 실적을 집계 (FC는 제외, 실적 판정은 ym_pick_actual). 기존 '매출 보고서' 함수·전역 변수와 분리되어 있음
@@ -1466,7 +1470,7 @@ YM_BLANK = '(미지정)'
 YM_NO_INFO = '구분 정보 없음 (연간 자료)'   # 과거 연도 행에서 x로 들어 있는 항목
 YM_ANNUAL = [0]                              # 월별 자료 없이 연간 합계만 있는 해의 '실적 월' (Month = 0)
 YM_COL_PREV, YM_COL_CURR = '#8ea9db', '#002060'
- 
+
 def ym_month_label(months):
     """[1,2,3,5] -> '1-3, 5월'"""
     months = list(months)
@@ -1476,11 +1480,11 @@ def ym_month_label(months):
         if runs and m == runs[-1][1] + 1: runs[-1][1] = m
         else: runs.append([m, m])
     return ', '.join(f'{a}' if a == b else f'{a}-{b}' for a, b in runs) + '월' if runs else '없음'
- 
+
 def ym_growth(curr, prev):
     """증감률. 비교 대상이 없거나 0 이하이면 계산하지 않음"""
     return curr / prev - 1 if pd.notna(curr) and pd.notna(prev) and prev > 0 else np.nan
- 
+
 def ym_pick_actual(df):
     """연도(Year)마다 실적으로 볼 Desc.를 정함 → (실적 행 여부, 연도별 판정표)
     1) 'ACT' 2) 'ACT'가 없는 해는 '24 ACT', 'Actual', '실적' 같은 표기 3) 그것도 없으면 FC가 아닌 Desc.가 한 종류일 때만 그 값.
@@ -1509,7 +1513,7 @@ def ym_pick_actual(df):
         r.update({f'실적 {c}': float(df.loc[sel, c].sum()) for c in YM_MEASURE_COLS})
         rows.append(r)
     return mask, pd.DataFrame(rows)
- 
+
 def ym_tidy(df, mask):
     """업로드 데이터 → 실적만 연·월·구분별 1행으로 정리한 표"""
     d = df[mask & df['Month'].between(0, 12)].copy()
@@ -1523,22 +1527,22 @@ def ym_tidy(df, mask):
     out = out[(out[YM_MEASURE_COLS] != 0).any(axis=1)]
     out.insert(2, 'Quarter', ((out['Month'] - 1) // 3 + 1).map(lambda q: f'{q}Q' if q > 0 else '연간'))
     return out.reset_index(drop=True)
- 
+
 def ym_coverage(tidy, col):
     """연도별 실적이 있는 월 목록 {2025: [1..12], 2026: [1..11]} (필터 적용 전 데이터로 판단)"""
     s = tidy[tidy[col] != 0]
     return {int(y): sorted(int(m) for m in g.unique()) for y, g in s.groupby('Year')['Month']}
- 
+
 def ym_sum(tidy, col, year, months):
     return float(tidy.loc[(tidy['Year'] == year) & tidy['Month'].isin(months), col].sum())
- 
+
 def ym_has_months(cov, year):
     return year in cov and cov[year] != YM_ANNUAL
- 
+
 def ym_common(cov, year):
     """두 해 모두 월별 실적이 있는 달"""
     return sorted(set(cov[year]) & set(cov[year - 1])) if ym_has_months(cov, year) and ym_has_months(cov, year - 1) else []
- 
+
 def ym_basis(cov, year):
     """전년 비교 구간 (올해 월, 전년 월, 표시 이름). 비교할 수 없으면 ([], [], '-')
     - 두 해 모두 월별 자료: 공통 월끼리  - 한쪽이라도 연간 자료: 12개월이 다 있는 해하고만 연간 합계로 비교"""
@@ -1548,7 +1552,7 @@ def ym_basis(cov, year):
         return (common, common, ym_month_label(common)) if common else ([], [], '-')
     if all(m == YM_ANNUAL or len(m) == 12 for m in (c, p)): return c, p, '연간'
     return [], [], '-'
- 
+
 def ym_yearly_table(tidy, col, cov):
     rows = {}
     for y, months in sorted(cov.items()):
@@ -1564,7 +1568,7 @@ def ym_yearly_table(tidy, col, cov):
     out = pd.DataFrame.from_dict(rows, orient='index')
     out.index.name = '연도'
     return out
- 
+
 def ym_monthly_table(tidy, col, cov, year):
     """기준 연도와 전년의 월별 비교표 (분기 소계, 연간 합계, 동기간 누계 포함)"""
     pm, cm = [cov[y] if ym_has_months(cov, y) else [] for y in (year - 1, year)]
@@ -1593,7 +1597,7 @@ def ym_monthly_table(tidy, col, cov, year):
         if c not in out.columns: out[c] = np.nan
     out.index.name = '월'
     return out
- 
+
 def ym_fold(tidy, dim, col, year, top_n):
     """구분 항목이 많으면 기준 연도 매출 상위 top_n개만 남기고 '기타'로 묶음"""
     s = tidy[tidy['Year'].isin([year, year - 1])].groupby(dim)[col].sum().abs().sort_values(ascending=False)
@@ -1602,17 +1606,17 @@ def ym_fold(tidy, dim, col, year, top_n):
     out = tidy.copy()
     out[dim] = out[dim].where(out[dim].isin(keep), '기타 (나머지 합계)')
     return out
- 
+
 def ym_group_order(piv, by):
     order = piv[by].fillna(0).sort_values(ascending=False).index.tolist()
     last = lambda x: 2 if x == YM_NO_INFO else 1 if str(x).startswith('기타 (') else 0
     return sorted(order, key=last)
- 
+
 def ym_group_basis(tidy, dim, cov, year):
     """구분별 전년 비교 구간. 전년(연간 자료)에 해당 구분 정보가 없으면 비교하지 않음"""
     d = tidy[tidy['Year'].isin([year, year - 1])]
     return ([], [], '-') if (d[dim] == YM_NO_INFO).any() else ym_basis(cov, year)
- 
+
 def ym_group_yearly(tidy, dim, col, cov, year):
     """구분별 연도 매출 + 기준 연도의 동기간 증감·구성비"""
     years = sorted(cov)
@@ -1637,7 +1641,7 @@ def ym_group_yearly(tidy, dim, col, cov, year):
     if cm: piv.loc['합계', '증감률'] = ym_growth(c.sum(), p.sum())
     piv.index.name = dim
     return piv
- 
+
 def ym_group_monthly(tidy, dim, col, cov, year):
     """구분 × 연도 행, 1-12월 열 (최근 2개년)"""
     years = [y for y in (year - 1, year) if ym_has_months(cov, y)]
@@ -1654,7 +1658,7 @@ def ym_group_monthly(tidy, dim, col, cov, year):
     piv['합계'] = piv.sum(axis=1)
     piv.index = pd.MultiIndex.from_tuples([(g, f'{y}년') for g, y in piv.index], names=[dim, '연도'])
     return piv
- 
+
 def ym_commentary(tidy, col, cov, year, dim, dim_label, fmt):
     lines = []
     full = [y for y in sorted(cov) if cov[y] == YM_ANNUAL or len(cov[y]) == 12]
@@ -1692,12 +1696,12 @@ def ym_commentary(tidy, col, cov, year, dim, dim_label, fmt):
     if len(diff) > 1 and (len(ups) or len(downs)):
         lines.append(f"**{dim_label}별 요인:** " + " / ".join(x for x in [f"증가 {names(ups)}" if len(ups) else '', f"감소 {names(downs)}" if len(downs) else ''] if x))
     return lines
- 
+
 def ym_layout(fig, title, height=340):
     fig.update_layout(title=title, height=height, plot_bgcolor='rgba(0,0,0,0)', margin=dict(l=20, r=20, t=50, b=20), bargap=0.3,
                       legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1, title_text=''))
     return fig
- 
+
 def ym_yearly_chart(yearly, cov, year, scale, unit):
     v = yearly['매출액'] / scale
     x = [f"{i}<br>({m})" if cov[int(i[:-1])] != YM_ANNUAL and len(cov[int(i[:-1])]) < 12 else i for i, m in zip(yearly.index, yearly['실적 월'])]
@@ -1707,7 +1711,7 @@ def ym_yearly_chart(yearly, cov, year, scale, unit):
     fig.update_xaxes(type='category')
     fig.update_yaxes(gridcolor='#e6e6e6', range=[min(0, v.min() * 1.15), max(v.max() * 1.15, 1)])
     return ym_layout(fig, f'연도별 매출액 ({unit})')
- 
+
 def ym_monthly_chart(monthly, year, scale, unit):
     x = [f'{m}월' for m in range(1, 13)]
     fig = go.Figure()
@@ -1717,7 +1721,7 @@ def ym_monthly_chart(monthly, year, scale, unit):
     fig.update_yaxes(gridcolor='#e6e6e6')
     fig.update_layout(barmode='group', hovermode='x unified')
     return ym_layout(fig, f'월별 매출액 {year - 1}년 vs {year}년 ({unit})')
- 
+
 def ym_driver_chart(group_yearly, dim_label, year, span, scale, unit):
     d = group_yearly['증감'].drop('합계').dropna() / scale
     d = d[d.abs().round(2) > 0].sort_values()
@@ -1729,11 +1733,11 @@ def ym_driver_chart(group_yearly, dim_label, year, span, scale, unit):
     fig.update_xaxes(gridcolor='#e6e6e6', zeroline=True, zerolinecolor='#7f7f7f', range=[min(d.min(), 0) - pad, max(d.max(), 0) + pad])
     fig.update_yaxes(type='category', automargin=True)
     return ym_layout(fig, f'{dim_label}별 전년 동기간 대비 증감 ({year}년 {span}, {unit})', height=max(260, 90 + 30 * len(d)))
- 
+
 YM_TEXT_COLS = ('실적 월', '비교 구간')
 def ym_is_pct(c): return '증감률' in str(c) or '구성비' in str(c)
 def ym_is_total(label): return any(k in str(label) for k in ('합계', '소계')) and '나머지' not in str(label)
- 
+
 def ym_html(df, scale):
     """기존 보고서 표와 같은 모양(report-table)의 HTML 표"""
     import html as _h
@@ -1764,7 +1768,7 @@ def ym_html(df, scale):
         cls = ' class="total-row"' if ym_is_total(keys[0]) else ''
         body.append(f'<tr{cls}>{ths}' + ''.join(cell(c, v) for c, v in zip(df.columns, row)) + '</tr>')
     return f'<div class="table-container"><table class="report-table"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
- 
+
 def ym_excel(tables, tidy, comments, year, scale, unit, filters):
     """엑셀: 분석 시트(숫자 서식) + 엑셀 차트 + 피벗용 정리 데이터"""
     output = io.BytesIO()
@@ -1818,7 +1822,7 @@ def ym_excel(tables, tidy, comments, year, scale, unit, filters):
         ws.set_column(tidy.shape[1] - 4, tidy.shape[1] - 1, 16, wb.add_format({'num_format': '#,##0'}))
         ws.autofilter(0, 0, len(tidy), tidy.shape[1] - 1); ws.freeze_panes(1, 0)
     return output.getvalue()
- 
+
 def render_ym_source(info, by_year):
     """DB 시트에서 연도를 어떻게 읽었는지 표시 (빠진 연도의 원인 확인용)"""
     with st.expander("🔍 DB 시트 연도 확인 (Year별 행 수, Desc., 실적 합계)"):
@@ -1827,7 +1831,7 @@ def render_ym_source(info, by_year):
             st.write(f"Year를 읽지 못해 제외한 행: {info['bad_rows']:,}개 (예: {' / '.join(info['bad_examples'])})")
         shown = by_year.assign(Year=by_year['Year'].astype(str), **{f'실적 {c}': by_year[f'실적 {c}'].map('{:,.0f}'.format) for c in YM_MEASURE_COLS})
         st.dataframe(shown, use_container_width=True, hide_index=True)
- 
+
 def render_yearly_monthly_page(raw_df, info):
     actual, by_year = ym_pick_actual(raw_df)
     tidy_all = ym_tidy(raw_df, actual)
@@ -1858,7 +1862,7 @@ def render_yearly_monthly_page(raw_df, info):
     if year not in cov or tidy[tidy['Year'].isin([year, year - 1])].empty:
         st.warning("선택한 필터에 해당하는 실적이 없습니다. 필터를 조정해 주세요.")
         return
- 
+
     (cm, pm, span), has_prev, prev_months = ym_basis(cov, year), (year - 1) in cov, ym_has_months(cov, year - 1)
     md = lambda s: s.replace('$', r'\$')      # 마크다운에서 $가 수식으로 바뀌지 않도록
     fmt = lambda v, sign=False: (f"{v / scale:+,.0f}" if sign else f"{v / scale:,.0f}") + unit
@@ -1881,12 +1885,12 @@ def render_yearly_monthly_page(raw_df, info):
         st.info(f"업로드한 파일에 {year - 1}년 실적이 없어 전년 비교는 표시되지 않습니다. 전년 실적이 함께 들어 있는 파일을 올리면 자동으로 채워집니다.")
     elif not cm:
         st.info(f"{year - 1}년과 {year}년은 같은 기간으로 맞출 수 있는 실적이 없어 전년 비교는 표시되지 않습니다.")
- 
+
     yearly, monthly = ym_yearly_table(tidy, col, cov), ym_monthly_table(tidy, col, cov, year)
     if not has_prev: monthly = monthly[[f'{year}년']]
     elif not prev_months: monthly = monthly.drop(columns=[c for c in monthly.columns if c.startswith('누계')])
     show_months = ym_has_months(cov, year)
- 
+
     # ---------- 요약 ----------
     st.subheader("📌 요약")
     curr_total = ym_sum(tidy, col, year, cov[year])
@@ -1903,7 +1907,7 @@ def render_yearly_monthly_page(raw_df, info):
     best = max(by_month, key=by_month.get)
     if show_months: k4.metric(md(f"최대 매출 월 ({unit})"), f"{best}월 · {by_month[best] / scale:,.0f}")
     comment_box = st.container()
- 
+
     # ---------- 연도별 / 월별 ----------
     c1, c2 = st.columns([2, 3])
     c1.plotly_chart(ym_yearly_chart(yearly, cov, year, scale, unit), use_container_width=True, key='ym_fig_year')
@@ -1916,7 +1920,7 @@ def render_yearly_monthly_page(raw_df, info):
     if show_months:
         st.subheader(f"📌 월별 매출액 ({f'{year - 1}년 vs ' if has_prev else ''}{year}년)")
         st.markdown(ym_html(monthly, scale), unsafe_allow_html=True)
- 
+
     # ---------- 구분별 ----------
     st.markdown("---")
     dim_label = st.radio("구분 기준", list(YM_DIMS), horizontal=True, key='ym_dim')
@@ -1931,10 +1935,10 @@ def render_yearly_monthly_page(raw_df, info):
     if show_months:
         st.subheader(f"📌 {dim_label}별 월 매출액")
         st.markdown(ym_html(ym_group_monthly(folded, dim, col, cov, year), scale), unsafe_allow_html=True)
- 
+
     comments = ym_commentary(tidy, col, cov, year, dim, dim_label, fmt)
     if comments: comment_box.markdown(md("\n".join(f"- {c}" for c in comments)))
- 
+
     # ---------- 정리 데이터 / 내보내기 ----------
     with st.expander(f"🗂️ 정리 데이터 보기 (연·월·구분별 {len(tidy):,}행)"):
         st.dataframe(tidy.assign(Year=tidy['Year'].astype(str), Month=[str(m) if m else '연간' for m in tidy['Month']]), use_container_width=True, hide_index=True)
@@ -1943,7 +1947,7 @@ def render_yearly_monthly_page(raw_df, info):
     suffix = {'Rev. (€)': '', 'Rev. ($)': '_USD', 'Rev. ₩': '_KRW', "Q'ty": '_QTY'}[col]
     st.download_button("📊 엑셀 내려받기 (분석 표 + 차트 + 정리 데이터)", data=ym_excel(tables, tidy, comments, year, scale, unit, filters),
                        file_name=f"Yearly_Monthly_Sales_{year}{suffix}.xlsx", use_container_width=True, key='ym_download')
- 
+
 # ==========================================
 # 6. 메인: 매출 보고서
 # ==========================================
@@ -1954,15 +1958,15 @@ for _k in list(st.session_state.keys()):
        (str(_k).startswith('ym_flt_') or _k in ('ym_measure', 'ym_year', 'ym_dim')):
         st.session_state[_k] = st.session_state[_k]
 uploaded_file = st.sidebar.file_uploader("월간 회의용 엑셀 데이터를 업로드하세요.", type=['xlsx', 'xlsm', 'xlsb', 'xls'], key="sales_uploader")
- 
+
 if menu == MENU_YM:
     st.title("📅 연도별·월별 매출 분석")
     if uploaded_file: render_yearly_monthly_page(*load_and_preprocess(uploaded_file, ym=True))
     else: st.info("👈 좌측 메뉴에서 '월간 회의용 엑셀 파일'을 업로드하시면 연도별·월별 매출 분석이 생성됩니다.")
     st.stop()
- 
+
 st.title("📊 매출 보고서 (Monthly Report)")
- 
+
 if uploaded_file:
     raw_df = load_and_preprocess(uploaded_file)
     # ---------- 보고 기준 (통화 / 수량) ----------
@@ -1980,7 +1984,7 @@ if uploaded_file:
     act_months = sorted(raw_df.loc[(raw_df['Year'] == selected_year) & (raw_df['Desc.'] == 'ACT'), 'Month'].unique())
     default_m = act_months[-1] if act_months else (months_avail[-1] if months_avail else 1)
     selected_month = st.sidebar.selectbox("월", months_avail, index=months_avail.index(default_m) if default_m in months_avail else 0)
- 
+
     # ---------- [1] 공통 필터 ----------
     view_df, applied_filters = render_filters(raw_df)
     # [추가] Item 선택 (위젯은 사이드바 하단 '보고 기준' 아래, 값은 세션 상태에서 먼저 읽음)
@@ -1989,13 +1993,13 @@ if uploaded_file:
     if item_sel:
         view_df = view_df[view_df['Item'].astype(str).str.strip().isin(item_sel)]
         applied_filters = applied_filters + [f"Item: {', '.join(item_sel)}"]
- 
+
     # ---------- [5] 표 옵션 ----------
     with st.sidebar.expander("⚙️ 표 옵션"):
         interactive_tables = st.toggle("정렬·검색 가능한 표로 보기", value=False)
         ACHI_BAND = st.slider("달성률 '보합(—)' 하한", 0.80, 1.00, 0.95, 0.01, format="%.2f")
         OTHERS_THRESHOLD = st.slider(U("Core HYU/KIA Others 합산 기준 (당월 ACT, K€)"), 0, 100, 10, 5) * SCALE
- 
+
     fcs_sel = get_fc_cols(selected_year, selected_month)
     st.caption(U(f"보고 기준: {MEASURE} · 비교 기준: {' · '.join(fcs_sel)} 대비 ACT  (1\\~7월: 전년 FC3·FC1 표시, 달성률 FC1 / 8\\~12월: FC1·FC3 표시, 달성률 FC3) · 단위 K€")
                + (f"  ·  필터: {' / '.join(applied_filters)}" if applied_filters else ""))
@@ -2012,17 +2016,17 @@ if uploaded_file:
     if view_df.empty:
         st.warning("선택한 필터에 해당하는 데이터가 없습니다. 필터를 조정해 주세요.")
         st.stop()
- 
+
     reports_to_download = {}
     html_sections = []
- 
+
     # ---------- 요약 ----------
     kpi = build_kpi_summary(view_df, selected_year, selected_month)
     commentary = build_commentary(view_df, selected_year, selected_month)
     st.subheader("📌 요약")
     render_kpi_tiles(kpi, selected_year, selected_month)
     st.markdown(U("\n".join(f"- {c}" for c in commentary)))
- 
+
     # ---------- 추이 / [4] 누적 진도 ----------
     col1, col2 = st.columns(2)
     fig1 = None
@@ -2040,7 +2044,7 @@ if uploaded_file:
     with col2:
         fig_cum = build_monthly_combo_chart(view_df, selected_year, selected_month)   # 누적 진도 → 월별 ACT·FC + 달성률
         st.plotly_chart(fig_cum, use_container_width=True)
- 
+
     # ---------- [2] FC vs ACT + 드릴다운 ----------
     st.subheader("📌 CPS별 FC 대비 ACT  ·  막대를 클릭하면 프로젝트 상세")
     fig2 = build_fc_vs_act_chart(view_df, selected_year, selected_month)
@@ -2066,7 +2070,7 @@ if uploaded_file:
             st.plotly_chart(fig_d, use_container_width=True)
             t_show, t_cfg = to_interactive_frame(tbl_d)
             st.dataframe(t_show, column_config=t_cfg, use_container_width=True, hide_index=True)
- 
+
     # ---------- [3] 차이 분해 워터폴 ----------
     st.subheader("📌 FC → ACT 차이 분해")
     w1, w2, w3, w4 = st.columns([1, 1, 1, 1])
@@ -2080,9 +2084,9 @@ if uploaded_file:
         st.plotly_chart(fig_wf, use_container_width=True)
     else:
         st.info("해당 구간에 비교할 데이터가 없습니다.")
- 
+
     st.markdown("---")
- 
+
     # ---------- 상세 표 ----------
     def show(title, html, key=None, df=None):
         st.subheader(U(f"📌 {title}"))
@@ -2093,18 +2097,18 @@ if uploaded_file:
             st.markdown(html, unsafe_allow_html=True)
         html_sections.append((title, html))
         if key is not None: reports_to_download[key] = df
- 
+
     if not df_trend_data.empty:
         show(f"Sales Revenue Trend ({TREND_GROUP_COL} 기준)", render_trend_html_table(df_trend_data), "12M_Trend_Report", df_trend_data)
- 
+
     df_cps, p_col, c_col = build_summary_report(view_df, ['CPS'], selected_year, selected_month, 'TTL (K.€)')
     if not df_cps.empty:
         show("CPS별 매출액 요약", render_html_view(df_cps, c_col), "CPS_Summary", df_cps)
- 
+
     df_biz_type, c_col = get_biz_type_detailed_report(view_df, selected_year, selected_month)
     if not df_biz_type.empty:
         show("DIRECT & COMMISSION 매출액 요약", render_html_view(df_biz_type, c_col, apply_color=True), "Biz_Type_Summary", df_biz_type)
- 
+
     df_pe_raw = view_df[view_df['Business Type'].str.contains("Power", case=False, na=False)].copy()
     if not df_pe_raw.empty:
         df_pe_raw['Cust. GR'] = df_pe_raw['Group 2'].replace({'HYU': 'HKMC', 'KIA': 'HKMC'})
@@ -2113,16 +2117,16 @@ if uploaded_file:
             total_label='PE Biz Rev. TTL (K.€)', sort_by_current_act=True, add_ex_rate=True)
         if not df_pe_summary.empty:
             show("Sales Revenue: Power Electronics", render_html_view(df_pe_summary, c_col, apply_color=True), "PE_HKMC_Summary", df_pe_summary)
- 
+
     df_item_raw = view_df[view_df['Item'].isin(['ICCU1', 'ICCU2', 'VCMS'])]
     df_item, p_col, c_col = build_summary_report(df_item_raw, ['Item'], selected_year, selected_month, 'TTL (K.€)', index_names=['CPS'], sort_by_current_act=True)
     if not df_item.empty:
         show("PE Item 매출액 요약", render_html_view(df_item, c_col), "Item_Summary", df_item)
- 
+
     df_core_grp, c_col = get_core_biz_summary_report(view_df, selected_year, selected_month)
     if not df_core_grp.empty:
         show("Core Biz Summary", render_html_view(df_core_grp, c_col, apply_color=True), "Core_Biz_Grp1_Summary", df_core_grp)
- 
+
     sheet_notes = {}
     for filter_key, display_name in BIZ_CONFIG.items():
         df_biz, phase_names = get_biz_report(view_df, filter_key, selected_year, selected_month)
@@ -2136,7 +2140,7 @@ if uploaded_file:
                 t, h = html_sections[-1]
                 html_sections[-1] = (t, h + note_html)
                 sheet_notes[key] = note
- 
+
     # ---------- [추가] Others 상세 (HYU/KIA별 Others에 합쳐진 프로젝트) ----------
     st.markdown("---")
     for filter_key, display_name in [('Power', BIZ_CONFIG['Power']), ('Core', BIZ_CONFIG['Core'])]:
@@ -2148,7 +2152,7 @@ if uploaded_file:
             continue
         show(title, render_biz_html_table(df_oth, oth_phases[0], apply_color=True),
              f"{display_name.replace(' ', '_')}_Others_Detail", df_oth)
- 
+
     # ---------- [추가] 확인 필요: 최신 FC는 있는데 당월 ACT이 0인 프로젝트 ----------
     latest_fc = achi_fcs(fcs_sel)[0]
     st.markdown("---")
@@ -2160,7 +2164,7 @@ if uploaded_file:
     else:
         show(zero_title, render_zero_act_table(df_zero), "Zero_ACT_vs_FC", df_zero)
         st.caption(zero_act_caption(df_zero, latest_fc))
- 
+
     # ---------- 내보내기 (현재 필터 기준) ----------
     if reports_to_download:
         st.write("---")
@@ -2173,4 +2177,3 @@ if uploaded_file:
                            file_name=f"{fname}.xlsx", use_container_width=True)
 else:
     st.info("👈 좌측 메뉴에서 '월간 회의용 엑셀 파일'을 업로드하시면 요약 리포트가 생성됩니다.")
- 
