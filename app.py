@@ -1462,7 +1462,7 @@ def comment_plain(lines): return [U(re.sub(r'\*+', '', l)) for l in lines]
 #    - 증감률은 두 해 모두 실적이 있는 달끼리만 비교 (진행 중인 해를 전년 12개월과 비교하지 않음)
 # ==========================================
 MENU_FC, MENU_YM = "매출 보고서 (FC 대비)", "연도별·월별 매출 분석"
-YM_DIMS = {'고객 (Group 2)': 'Group 2', 'PE / Core': 'Business Type', 'CPS': 'CPS', 'Item': 'Item',
+YM_DIMS = {'Group 1': 'Group 1', 'Group 2': 'Group 2', 'PE / Core': 'Business Type', 'CPS': 'CPS', 'Item': 'Item',
            '법인 (KOx)': 'KOx', 'DIRECT / COMM': 'BIZ Type', '프로젝트': 'Project'}
 YM_TIDY_DIMS = ['Business Type', 'BIZ Type', 'Group 1', 'Group 2', 'CPS', 'Project', 'Item', 'KOx']
 YM_MEASURE_COLS = ['Rev. (€)', 'Rev. ($)', 'Rev. ₩', "Q'ty"]
@@ -1908,7 +1908,7 @@ def toggle_ym_dim(label):
 
 def render_ym_dim_buttons():
     """구분 기준 버튼. 선택된 버튼은 색이 채워지고 누른 순서 번호가 붙음. 반환: 누른 순서대로의 라벨"""
-    picked = st.session_state.setdefault('ym_dims', [next(iter(YM_DIMS))])
+    picked = st.session_state['ym_dims'] = [x for x in st.session_state.get('ym_dims', ['Group 2']) if x in YM_DIMS]   # 기본 선택: Group 2
     st.markdown("**구분 기준**  ·  누르면 선택, 다시 누르면 해제됩니다. 누른 순서대로 상위 → 하위로 묶입니다.")
     names = [x.split(' (')[0] for x in YM_DIMS]      # 버튼에는 짧은 이름, 폭은 글자 수에 맞춤
     for i, (box, label) in enumerate(zip(st.columns([sum(2 if c > '가' else 1 for c in n) + 10 for n in names]), YM_DIMS)):
