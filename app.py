@@ -845,6 +845,11 @@ def render_biz_html_table(df, phase_curr, apply_color=False):
  
 def render_trend_html_table(df, apply_color=False):
     table_id = f"table_{uuid.uuid4().hex[:8]}"
+    # 인덱스 이름(Group 2)을 월 머리글과 같은 줄에 두어 머리글이 두 줄로 끊겨 보이지 않게 함
+    df = df.copy()
+    grp_label = df.index.name
+    df.index.name = None
+    df.columns.name = grp_label
     styler = df.replace(0, '').style.format({col: format_k_val for col in df.columns}, na_rep='').set_table_attributes('class="report-table trend-table"')
     styler.set_properties(**{'text-align': 'right'})
     html_str = post_process_html_styles(apply_common_styles(styler, apply_hkmc_color=apply_color).to_html())
