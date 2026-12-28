@@ -1901,6 +1901,23 @@ def render_ym_source(info, by_year):
         shown = by_year.assign(Year=by_year['Year'].astype(str), **{f'실적 {c}': by_year[f'실적 {c}'].map('{:,.0f}'.format) for c in YM_MEASURE_COLS})
         st.dataframe(shown, use_container_width=True, hide_index=True)
 
+def toggle_ym_dim(label):
+    """누르면 맨 뒤에 추가, 다시 누르면 해제 → 목록 순서 = 누른 순서"""
+    cur = st.session_state.get('ym_dims', [])
+    st.session_state['ym_dims'] = [x for x in cur if x != label] if label in cur else cur + [label]
+
+def render_ym_dim_buttons():
+    """구분 기준 버튼. 선택된 버튼은 색이 채워지고 누른 순서 번호가 붙음. 반환: 누른 순서대로의 라벨"""
+    picked = st.session_state.setdefault('ym_dims', [next(iter(YM_DIMS))])
+    st.markdown("**구분 기준**  ·  누르면 선택, 다시 누르면 해제됩니다. 누른 순서대로 상위 → 하위로 묶입니다.")
+    names = [x.split(' (')[0] for x in YM_DIMS]      # 버튼에는 짧은 이름, 폭은 글자 수에 맞춤
+    for i, (box, label) in enumerate(zip(st.columns([sum(2 if c > '가' else 1 for c in n) + 10 for n in names]), YM_DIMS)):
+        on = label in picked
+        box.button(f"{picked.index(label) + 1}. {names[i]}" if on else names[i], key=f'ym_dim_btn_{i}', type='primary' if on else 'secondary',
+                   on_click=toggle_ym_dim, args=(label,), use_container_width=True)
+    if picked: st.caption("적용 순서: " + " → ".join(picked))
+    return picked
+
 def render_yearly_monthly_page(raw_df, info):
     actual, by_year = ym_pick_actual(raw_df)
     tidy_all = ym_tidy(raw_df, actual)
@@ -1992,9 +2009,7 @@ def render_yearly_monthly_page(raw_df, info):
 
     # ---------- 구분별 ----------
     st.markdown("---")
-    if 'ym_dims' not in st.session_state: st.session_state['ym_dims'] = [next(iter(YM_DIMS))]
-    picked = st.multiselect("구분 기준 (여러 개 선택 가능, 선택한 순서대로 상위 → 하위)", list(YM_DIMS), key='ym_dims', placeholder="구분 기준을 선택하세요",
-                            help="예: 고객, CPS 순으로 고르면 고객별로 묶고 그 안에서 CPS별로 나눕니다. 순서를 바꾸려면 지우고 원하는 순서로 다시 고르세요.")
+    picked = render_ym_dim_buttons()
     dims = [YM_DIMS[x] for x in picked]
     if dims:
         dim_label = ym_dim_label(dims)
