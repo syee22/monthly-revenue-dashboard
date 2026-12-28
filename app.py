@@ -344,14 +344,26 @@ def load_and_preprocess(file):
 # ==========================================
 FC3_START_MONTH = 8
  
-def get_fc_cols(year, month):
-    yy = str(int(year))[-2:]
-    fcs = [f'{yy} FC1']
-    if month >= FC3_START_MONTH:
-        fcs.append(f'{yy} FC3')
-    return fcs
+_CUR_YY = None   # 현재 보고 연도(2자리). fc_short에서 전년도 FC를 구분하는 데 사용
  
-def fc_short(fc): return fc.split()[-1]                 # '26 FC3' -> 'FC3'
+def get_fc_cols(year, month):
+    """표시할 FC 목록. 마지막 항목이 달성률(ACHI)·EX-RATE 기준 FC.
+    - 1~7월(FC1 기간): 전년도 FC3, 당해 FC1   예) 2026년 5월 → ['25 FC3', '26 FC1']
+    - 8~12월(FC3 기간): 당해 FC1, 당해 FC3      예) 2026년 9월 → ['26 FC1', '26 FC3']"""
+    global _CUR_YY
+    yy = str(int(year))[-2:]
+    _CUR_YY = yy
+    if month >= FC3_START_MONTH:
+        return [f'{yy} FC1', f'{yy} FC3']
+    py = str(int(year) - 1)[-2:]
+    return [f'{py} FC3', f'{yy} FC1']
+ 
+def fc_short(fc):
+    """'26 FC3' -> 'FC3'. 전년도 FC는 연도를 붙여 구분: '25 FC3' -> '25 FC3'"""
+    parts = str(fc).split()
+    if len(parts) == 2 and _CUR_YY is not None and parts[0] != _CUR_YY: return str(fc)
+    return parts[-1]
+ 
 def achi_col(fc): return f'ACHI % ({fc_short(fc)})'     # 'ACHI % (FC3)'
 def value_cols(fcs): return list(fcs) + ['ACT']
 def achi_fcs(fcs): return list(fcs)[-1:]                # 달성률·EX-RATE 기준: 1~7월 FC1, 8~12월 FC3
@@ -1003,7 +1015,7 @@ def to_excel_report(df_dict, kpi, commentary, year, month, notes=None):
         writer.sheets['Summary'] = ws
         fcs = get_fc_cols(year, month)
         ws.write(0, 0, f"매출 보고서 {year}.{month:02d}", f_title)
-        ws.write(1, 0, U(f"비교 기준: {' · '.join(fcs)} 대비 ACT (1~7월 FC1만 / 8~12월 FC1·FC3 모두), 단위 K€"), f_sub)
+        ws.write(1, 0, U(f"비교 기준: {' · '.join(fcs)} 대비 ACT (1~7월: 전년 FC3·FC1 표시, 달성률 FC1 / 8~12월: FC1·FC3 표시, 달성률 FC3), 단위 K€"), f_sub)
         ws.write(3, 0, '구간', f_hdr)
         for j, c in enumerate(kpi.columns, 1): ws.write(3, j, c, f_hdr)
         for i, (p, r) in enumerate(kpi.iterrows(), 4):
@@ -1780,11 +1792,12 @@ if uploaded_file:
         OTHERS_THRESHOLD = st.slider(U("Core HYU/KIA Others 합산 기준 (당월 ACT, K€)"), 0, 100, 10, 5) * SCALE
  
     fcs_sel = get_fc_cols(selected_year, selected_month)
-    st.caption(U(f"보고 기준: {MEASURE} · 비교 기준: {' · '.join(fcs_sel)} 대비 ACT  (1~7월 FC1만 / 8~12월 FC1·FC3 모두) · 단위 K€")
+    st.caption(U(f"보고 기준: {MEASURE} · 비교 기준: {' · '.join(fcs_sel)} 대비 ACT  (1~7월: 전년 FC3·FC1 표시, 달성률 FC1 / 8~12월: FC1·FC3 표시, 달성률 FC3) · 단위 K€")
                + (f"  ·  필터: {' / '.join(applied_filters)}" if applied_filters else ""))
-    missing = [fc for fc in fcs_sel if not (raw_df['Desc.'] == fc).any()]
+    # FC는 기간으로 정한 라벨(Desc.)의 '보고 연도' 행에서 읽음 (예: 2026년 5월 → Desc.가 25 FC3·26 FC1인 2026년 행)
+    missing = [fc for fc in fcs_sel if not ((raw_df['Desc.'] == fc) & (raw_df['Year'] == selected_year)).any()]
     if missing:
-        st.warning(f"업로드한 데이터에 {', '.join(missing)} 항목(Desc.)이 없습니다. 해당 FC 대비 수치는 0으로 표시됩니다.")
+        st.warning(f"업로드한 데이터에 {selected_year}년 {', '.join(missing)} 자료(Desc.)가 없습니다. 해당 FC 수치는 0으로 표시됩니다.")
     # ---------- 보고 기준 위젯 (사이드바 하단) ----------
     st.sidebar.divider()
     st.sidebar.selectbox("보고 기준", list(MEASURES), index=list(MEASURES).index(MEASURE), key='measure',
