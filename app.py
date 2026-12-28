@@ -1598,68 +1598,129 @@ def ym_monthly_table(tidy, col, cov, year):
     out.index.name = '월'
     return out
 
-def ym_fold(tidy, dim, col, year, top_n):
-    """구분 항목이 많으면 기준 연도 매출 상위 top_n개만 남기고 '기타'로 묶음"""
-    s = tidy[tidy['Year'].isin([year, year - 1])].groupby(dim)[col].sum().abs().sort_values(ascending=False)
-    if top_n is None or len(s) <= top_n: return tidy
-    keep = set(s.index[:top_n]) | {YM_NO_INFO}
+YM_SUB, YM_TOTAL, YM_ETC = '소계', '합계', '기타 (나머지 합계)'
+
+def ym_dim_label(dims):
+    names = {v: k for k, v in YM_DIMS.items()}
+    return ' > '.join(names[d] for d in dims)
+
+def ym_fold(tidy, dims, col, year, top_n):
+    """항목이 많으면 상위 구분마다 최근 2개년 매출 상위 top_n개만 남기고 '기타'로 묶음"""
     out = tidy.copy()
-    out[dim] = out[dim].where(out[dim].isin(keep), '기타 (나머지 합계)')
+    for j in range(len(dims)):
+        by = dims[:j + 1]
+        s = out[out['Year'].isin([year, year - 1])].groupby(by)[col].sum().abs().sort_values(ascending=False)
+        keep, count = set(), {}
+        for k in s.index:
+            k = k if isinstance(k, tuple) else (k,)
+            count[k[:-1]] = count.get(k[:-1], 0) + 1
+            if count[k[:-1]] <= top_n: keep.add(k)
+        keys = list(out[by].itertuples(index=False, name=None))
+        out[dims[j]] = [k[-1] if k in keep or k[-1] == YM_NO_INFO or count.get(k[:-1], 0) <= top_n else YM_ETC for k in keys]
     return out
 
-def ym_group_order(piv, by):
-    order = piv[by].fillna(0).sort_values(ascending=False).index.tolist()
-    last = lambda x: 2 if x == YM_NO_INFO else 1 if str(x).startswith('기타 (') else 0
-    return sorted(order, key=last)
+def ym_leaf(d, dims, by, col):
+    """구분 조합(튜플) × by 합계표"""
+    g = d.groupby(dims + [by])[col].sum().unstack(by)
+    g.index = pd.Index([k if isinstance(k, tuple) else (k,) for k in g.index], tupleize_cols=False)
+    return g.fillna(0.0)
 
-def ym_group_basis(tidy, dim, cov, year):
-    """구분별 전년 비교 구간. 전년(연간 자료)에 해당 구분 정보가 없으면 비교하지 않음"""
-    d = tidy[tidy['Year'].isin([year, year - 1])]
-    return ([], [], '-') if (d[dim] == YM_NO_INFO).any() else ym_basis(cov, year)
+def ym_prefix_sums(leaf, n):
+    """각 단계의 합계 {상위 구분 튜플: 합계 행}. ()는 전체 합계"""
+    sums = {(): leaf.sum()}
+    for j in range(1, n + 1):
+        g = leaf.groupby(pd.Index([k[:j] for k in leaf.index], tupleize_cols=False).map(repr)).sum()
+        sums.update({k: g.loc[repr(k)] for k in {k[:j] for k in leaf.index}})
+    return sums
 
-def ym_group_yearly(tidy, dim, col, cov, year):
-    """구분별 연도 매출 + 기준 연도의 동기간 증감·구성비"""
-    years = sorted(cov)
-    cm, pm, _ = ym_group_basis(tidy, dim, cov, year)
-    piv = tidy.pivot_table(index=dim, columns='Year', values=col, aggfunc='sum').reindex(columns=years).fillna(0.0)
-    piv.columns = [f'{y}년' for y in years]
-    piv = piv.loc[ym_group_order(piv, f'{year}년')]
-    total = piv[f'{year}년'].sum()
-    piv[f'{year}년 구성비'] = piv[f'{year}년'] / total if total else np.nan
+def ym_rows(leaf_keys, n, value):
+    """표에 넣을 행 [(표시 튜플, 합계 키)]. 선택 순서대로 묶고 단계마다 value가 큰 순으로 정렬.
+    소계는 하위 항목이 2개 이상일 때만 넣음 (1개면 그 행이 곧 소계)"""
+    kids = {}
+    for k in leaf_keys:
+        for j in range(n): kids.setdefault(k[:j], set()).add(k[j])
+    last = lambda x: 2 if x == YM_NO_INFO else 1 if x == YM_ETC else 0
+    rows = []
+    def walk(prefix):
+        items = sorted(kids.get(prefix, ()), key=lambda x: (last(x), -value(prefix + (x,)), str(x)))
+        for x in items:
+            p = prefix + (x,)
+            if len(p) == n:
+                rows.append((p, p))
+            else:
+                m = walk(p)
+                if m > 1: rows.append((p + (YM_SUB,) + ('',) * (n - len(p) - 1), p))
+        return len(items)
+    walk(())
+    return rows + [((YM_TOTAL,) + ('',) * (n - 1), ())]
+
+def ym_no_info(tidy, dims):
+    """연도별로 정보가 없는(x) 구분 {2024: {'Item', 'Project'}}"""
+    return {int(y): {d for d in dims if (g[d] == YM_NO_INFO).any()} for y, g in tidy.groupby('Year')}
+
+def ym_group_basis(tidy, dims, cov, year):
+    """구분별 전년 비교 구간과 비교할 수 있는 구분 단계. 전년(연간 자료)에 정보가 없는 구분부터는 비교하지 않음"""
+    info = ym_no_info(tidy, dims)
+    missing = info.get(year, set()) | info.get(year - 1, set())
+    usable = []
+    for d in dims:
+        if d in missing: break
+        usable.append(d)
+    cm, pm, _ = ym_basis(cov, year)
+    return (cm, pm, usable) if usable and cm else ([], [], [])
+
+def ym_group_yearly(tidy, dims, col, cov, year):
+    """구분별 연도 매출 + 기준 연도의 동기간 증감·구성비 (구분을 여러 개 고르면 선택 순서대로 상위 → 하위)"""
+    years, info = sorted(cov), ym_no_info(tidy, dims)
+    cm, pm, usable = ym_group_basis(tidy, dims, cov, year)
+    leaf = ym_leaf(tidy, dims, 'Year', col).reindex(columns=years).fillna(0.0)
     if cm:
-        same = lambda y, ms: tidy[(tidy['Year'] == y) & tidy['Month'].isin(ms)].groupby(dim)[col].sum().reindex(piv.index).fillna(0.0)
-        c, p = same(year, cm), same(year - 1, pm)
-        piv['전년 동기간'], piv['증감'] = p, c - p
-        piv['증감률'] = [ym_growth(a, b) for a, b in zip(c, p)]
-    piv.loc['합계'] = piv.sum(numeric_only=True)
-    if YM_NO_INFO in piv.index:      # 구분 정보가 없는 해의 항목별 값은 0이 아니라 빈칸
-        rest = [i for i in piv.index if i not in (YM_NO_INFO, '합계')]
-        for y in years:
-            has = ((tidy['Year'] == y) & (tidy[dim] == YM_NO_INFO)).any()
-            piv.loc[rest if has else [YM_NO_INFO], f'{y}년'] = np.nan
-        piv.loc[YM_NO_INFO, [c for c in piv.columns if c not in [f'{y}년' for y in years]]] = np.nan
-    if cm: piv.loc['합계', '증감률'] = ym_growth(c.sum(), p.sum())
-    piv.index.name = dim
-    return piv
+        for name, y, ms in [('curr', year, cm), ('prev', year - 1, pm)]:
+            d = tidy[(tidy['Year'] == y) & tidy['Month'].isin(ms)]
+            leaf[name] = ym_leaf(d, dims, 'Year', col).sum(axis=1).reindex(leaf.index).fillna(0.0) if len(d) else 0.0
+    sums = ym_prefix_sums(leaf, len(dims))
+    total = sums[()][year]
+    # 그 해에 정보가 없는 구분의 항목별 값, 정보가 있는 해의 '구분 정보 없음' 값은 0이 아니라 빈칸
+    known = lambda key, y: all((d in info.get(y, set())) == (k == YM_NO_INFO) for d, k in zip(dims, key))
+    out, index = [], []
+    for label, key in ym_rows(leaf.index, len(dims), lambda k: sums[k][year]):
+        v = sums[key]
+        r = {f'{y}년': v[y] if known(key, y) else np.nan for y in years}
+        r[f'{year}년 구성비'] = v[year] / total if total and known(key, year) else np.nan
+        if cm:
+            ok = len(key) <= len(usable) and known(key, year) and known(key, year - 1)
+            c, p = (v['curr'], v['prev']) if ok else (np.nan, np.nan)
+            r.update({'전년 동기간': p, '증감': c - p, '증감률': ym_growth(c, p)})
+        out.append(r); index.append(label)
+    idx = pd.MultiIndex.from_tuples(index, names=dims) if len(dims) > 1 else pd.Index([k[0] for k in index], name=dims[0])
+    return pd.DataFrame(out, index=idx)
 
-def ym_group_monthly(tidy, dim, col, cov, year):
+def ym_group_monthly(tidy, dims, col, cov, year):
     """구분 × 연도 행, 1-12월 열 (최근 2개년)"""
     years = [y for y in (year - 1, year) if ym_has_months(cov, y)]
     d = tidy[tidy['Year'].isin(years)]
-    piv = d.pivot_table(index=[dim, 'Year'], columns='Month', values=col, aggfunc='sum')
-    groups = ym_group_order(d.pivot_table(index=dim, columns='Year', values=col, aggfunc='sum').reindex(columns=years), year)
-    piv = piv.reindex(pd.MultiIndex.from_product([groups, years]), columns=range(1, 13)).fillna(0.0)
-    total = pd.concat({'합계': piv.groupby(level=1).sum()})
-    piv = pd.concat([piv, total])
-    for y in years:
-        for m in range(1, 13):
-            if m not in cov[y]: piv.loc[piv.index.get_level_values(1) == y, m] = np.nan   # 실적 없는 달은 0이 아닌 빈칸
-    piv.columns = [f'{m}월' for m in range(1, 13)]
-    piv['합계'] = piv.sum(axis=1)
-    piv.index = pd.MultiIndex.from_tuples([(g, f'{y}년') for g, y in piv.index], names=[dim, '연도'])
-    return piv
+    d = d.assign(_ym=d['Year'] * 100 + d['Month'])
+    leaf = ym_leaf(d, dims, '_ym', col).reindex(columns=[y * 100 + m for y in years for m in range(1, 13)]).fillna(0.0)
+    sums = ym_prefix_sums(leaf, len(dims))
+    value = lambda k: sum(sums[k][year * 100 + m] for m in range(1, 13))
+    out, index = [], []
+    for label, key in ym_rows(leaf.index, len(dims), value):
+        for y in years:
+            r = {f'{m}월': sums[key][y * 100 + m] if m in cov[y] else np.nan for m in range(1, 13)}   # 실적 없는 달은 0이 아닌 빈칸
+            r[YM_TOTAL] = sum(x for x in r.values() if pd.notna(x))
+            out.append(r); index.append(label + (f'{y}년',))
+    return pd.DataFrame(out, index=pd.MultiIndex.from_tuples(index, names=dims + ['연도']))
 
-def ym_commentary(tidy, col, cov, year, dim, dim_label, fmt):
+def ym_group_diff(tidy, dims, col, cov, year):
+    """구분 조합별 전년 동기간 대비 증감 {'HYU · PE': 금액}. 여러 구분이면 전년과 비교할 수 있는 단계까지만"""
+    cm, pm, usable = ym_group_basis(tidy, dims, cov, year)
+    if not cm: return pd.Series(dtype=float), []
+    same = lambda y, ms: tidy[(tidy['Year'] == y) & tidy['Month'].isin(ms)].groupby(usable)[col].sum()
+    diff = same(year, cm).sub(same(year - 1, pm), fill_value=0).sort_values(ascending=False)
+    diff.index = [' · '.join(map(str, k)) if isinstance(k, tuple) else str(k) for k in diff.index]
+    return diff, usable
+
+def ym_commentary(tidy, col, cov, year, dims, fmt):
     lines = []
     full = [y for y in sorted(cov) if cov[y] == YM_ANNUAL or len(cov[y]) == 12]
     if len(full) >= 3:
@@ -1688,13 +1749,11 @@ def ym_commentary(tidy, col, cov, year, dim, dim_label, fmt):
             word = '좋아지는' if g3 > g + 0.02 else '나빠지는' if g3 < g - 0.02 else '비슷한'
             lines.append(f"**최근 흐름:** 최근 3개월({ym_month_label(last3)})은 전년 대비 {g3:+.1%}로, 전체 비교 구간({g:+.1%})보다 {word} 흐름입니다."
                          if word != '비슷한' else f"**최근 흐름:** 최근 3개월({ym_month_label(last3)})은 전년 대비 {g3:+.1%}로, 전체 비교 구간({g:+.1%})과 비슷합니다.")
-    if not ym_group_basis(tidy, dim, cov, year)[0]: return lines
-    same = lambda y, ms: tidy[(tidy['Year'] == y) & tidy['Month'].isin(ms)].groupby(dim)[col].sum()
-    diff = same(year, cm).sub(same(year - 1, pm), fill_value=0).sort_values(ascending=False)
+    diff, usable = ym_group_diff(tidy, dims, col, cov, year) if dims else (pd.Series(dtype=float), [])
     ups, downs = diff[diff > 0].head(3), diff[diff < 0].sort_values().head(3)
     names = lambda s: ', '.join(f"{k} {fmt(v, True)}" for k, v in s.items())
     if len(diff) > 1 and (len(ups) or len(downs)):
-        lines.append(f"**{dim_label}별 요인:** " + " / ".join(x for x in [f"증가 {names(ups)}" if len(ups) else '', f"감소 {names(downs)}" if len(downs) else ''] if x))
+        lines.append(f"**{ym_dim_label(usable)}별 요인:** " + " / ".join(x for x in [f"증가 {names(ups)}" if len(ups) else '', f"감소 {names(downs)}" if len(downs) else ''] if x))
     return lines
 
 def ym_layout(fig, title, height=340):
@@ -1722,9 +1781,12 @@ def ym_monthly_chart(monthly, year, scale, unit):
     fig.update_layout(barmode='group', hovermode='x unified')
     return ym_layout(fig, f'월별 매출액 {year - 1}년 vs {year}년 ({unit})')
 
-def ym_driver_chart(group_yearly, dim_label, year, span, scale, unit):
-    d = group_yearly['증감'].drop('합계').dropna() / scale
-    d = d[d.abs().round(2) > 0].sort_values()
+def ym_driver_chart(diff, dim_label, year, span, scale, unit, max_n=20):
+    d = diff / scale
+    d = d[d.abs().round(2) > 0]
+    cut = len(d) > max_n
+    if cut: d = d[d.abs().sort_values(ascending=False).index[:max_n]]
+    d = d.sort_values()
     if d.empty: return None
     fig = go.Figure(go.Bar(x=d.values, y=[str(i) for i in d.index], orientation='h', marker_color=['#145A32' if v > 0 else '#B03A2E' for v in d],
                            text=[f'{v:+,.0f}' for v in d], textposition='outside', cliponaxis=False,
@@ -1732,10 +1794,13 @@ def ym_driver_chart(group_yearly, dim_label, year, span, scale, unit):
     pad = max(d.abs().max() * 0.18, 1)
     fig.update_xaxes(gridcolor='#e6e6e6', zeroline=True, zerolinecolor='#7f7f7f', range=[min(d.min(), 0) - pad, max(d.max(), 0) + pad])
     fig.update_yaxes(type='category', automargin=True)
-    return ym_layout(fig, f'{dim_label}별 전년 동기간 대비 증감 ({year}년 {span}, {unit})', height=max(260, 90 + 30 * len(d)))
+    return ym_layout(fig, f"{dim_label}별 전년 동기간 대비 증감 ({year}년 {span}, {unit}{f', 증감이 큰 {max_n}개' if cut else ''})", height=max(260, 90 + 30 * len(d)))
 
 YM_TEXT_COLS = ('실적 월', '비교 구간')
 def ym_is_pct(c): return '증감률' in str(c) or '구성비' in str(c)
+def ym_row_kind(keys):
+    """'total'(합계) / 'sub'(다중 구분의 소계) / ''"""
+    return 'total' if ym_is_total(keys[0]) else 'sub' if YM_SUB in keys[1:] else ''
 def ym_is_total(label): return any(k in str(label) for k in ('합계', '소계')) and '나머지' not in str(label)
 
 def ym_html(df, scale):
@@ -1753,19 +1818,22 @@ def ym_html(df, scale):
         return f'<td style="text-align:right">{x:+,.0f}</td>' if c == '증감' else f'<td style="text-align:right">{x:,.0f}</td>'
     names = [str(n or '') for n in df.index.names]
     head = ''.join(f'<th>{_h.escape(n)}</th>' for n in names) + ''.join(f'<th>{_h.escape(str(c))}</th>' for c in df.columns)
-    body, last = [], None
-    for idx, row in zip(df.index, df.itertuples(index=False)):
-        keys = idx if isinstance(idx, tuple) else (idx,)
+    keys_all = [k if isinstance(k, tuple) else (k,) for k in df.index]
+    n = len(names)
+    body = []
+    for i, (keys, row) in enumerate(zip(keys_all, df.itertuples(index=False))):
         ths = ''
-        if len(keys) == 2:
-            if keys[0] != last:
-                n = int((df.index.get_level_values(0) == keys[0]).sum())
-                ths += f'<th class="row_heading" rowspan="{n}">{_h.escape(str(keys[0]))}</th>'
-                last = keys[0]
-            ths += f'<th class="row_heading">{_h.escape(str(keys[1]))}</th>'
-        else:
-            ths = f'<th class="row_heading">{_h.escape(str(keys[0]))}</th>'
-        cls = ' class="total-row"' if ym_is_total(keys[0]) else ''
+        for j, k in enumerate(keys):
+            if k == '' and j > 0: continue                                       # 소계·합계 칸에 합쳐짐
+            merged = j < n - 1                                                   # 마지막 단계는 행마다 표시
+            if merged and i > 0 and keys_all[i - 1][:j + 1] == keys[:j + 1]: continue   # 위 행과 같은 묶음
+            rs = 1
+            while merged and i + rs < len(keys_all) and keys_all[i + rs][:j + 1] == keys[:j + 1]: rs += 1
+            cs = 1
+            while j + cs < n and keys[j + cs] == '': cs += 1
+            span = (f' rowspan="{rs}"' if rs > 1 else '') + (f' colspan="{cs}"' if cs > 1 else '')
+            ths += f'<th class="row_heading"{span}>{_h.escape(str(k))}</th>'
+        cls = {'total': ' class="total-row"', 'sub': ' class="total-row-hyu"', '': ''}[ym_row_kind(keys)]
         body.append(f'<tr{cls}>{ths}' + ''.join(cell(c, v) for c, v in zip(df.columns, row)) + '</tr>')
     return f'<div class="table-container"><table class="report-table"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
 
@@ -1777,8 +1845,8 @@ def ym_excel(tables, tidy, comments, year, scale, unit, filters):
         F = lambda **k: wb.add_format({'border': 1, 'border_color': '#d9d9d9', **k})
         hdr, title = F(bold=True, bg_color='#002060', font_color='white', align='center'), wb.add_format({'bold': True, 'font_size': 14, 'font_color': '#002060'})
         note = wb.add_format({'italic': True, 'font_color': '#595959'})
-        fm = {(k, t): F(**({'num_format': n} if n else {}), **({'bold': True, 'bg_color': '#ffffe0'} if t else {}))
-              for k, n in [('num', '#,##0'), ('diff', '+#,##0;-#,##0;0'), ('pct', '+0.0%;-0.0%;0.0%'), ('share', '0.0%'), ('txt', None)] for t in (False, True)}
+        fm = {(k, t): F(**({'num_format': n} if n else {}), **({'bold': True, 'bg_color': '#ffffe0' if t == 'total' else '#e6f2ff'} if t else {}))
+              for k, n in [('num', '#,##0'), ('diff', '+#,##0;-#,##0;0'), ('pct', '+0.0%;-0.0%;0.0%'), ('share', '0.0%'), ('txt', None)] for t in ('', 'sub', 'total')}
         ws = wb.add_worksheet('요약')
         ws.write(0, 0, f'연도별·월별 매출 분석 (기준 연도 {year}년)', title)
         ws.write(1, 0, f"실적(ACT) 기준, 단위 {unit}. 증감률은 두 해 모두 실적이 있는 달끼리 비교" + (f". 필터: {' / '.join(filters)}" if filters else ''), note)
@@ -1789,7 +1857,7 @@ def ym_excel(tables, tidy, comments, year, scale, unit, filters):
             for j, n in enumerate(list(df.index.names) + list(df.columns)): ws.write(0, j, str(n or ''), hdr)
             for i, (idx, row) in enumerate(zip(df.index, df.itertuples(index=False)), 1):
                 keys = idx if isinstance(idx, tuple) else (idx,)
-                t = ym_is_total(keys[0])
+                t = ym_row_kind(keys)
                 for j, k in enumerate(keys): ws.write_string(i, j, str(k), fm['txt', t])
                 for j, (c, v) in enumerate(zip(df.columns, row), nl):
                     if c in YM_TEXT_COLS: ws.write_string(i, j, str(v), fm['txt', t])
@@ -1797,6 +1865,7 @@ def ym_excel(tables, tidy, comments, year, scale, unit, filters):
                     elif ym_is_pct(c): ws.write_number(i, j, float(v), fm['share' if '구성비' in str(c) else 'pct', t])
                     else: ws.write_number(i, j, float(v) / scale, fm['diff' if c == '증감' else 'num', t])
             ws.set_column(0, 0, 24); ws.set_column(1, nl + len(df.columns) - 1, 13)
+            if nl > 2: ws.set_column(1, nl - 2, 20)
             ws.freeze_panes(1, nl)
             if name in ('연도별', '월별_2개년'):
                 ch = wb.add_chart({'type': 'column'})
@@ -1923,27 +1992,34 @@ def render_yearly_monthly_page(raw_df, info):
 
     # ---------- 구분별 ----------
     st.markdown("---")
-    dim_label = st.radio("구분 기준", list(YM_DIMS), horizontal=True, key='ym_dim')
-    dim = YM_DIMS[dim_label]
-    folded = ym_fold(tidy, dim, col, year, 15)
-    g_year = ym_group_yearly(folded, dim, col, cov, year)
-    if '증감' in g_year.columns:
-        fig = ym_driver_chart(g_year, dim_label, year, span, scale, unit)
+    if 'ym_dims' not in st.session_state: st.session_state['ym_dims'] = [next(iter(YM_DIMS))]
+    picked = st.multiselect("구분 기준 (여러 개 선택 가능, 선택한 순서대로 상위 → 하위)", list(YM_DIMS), key='ym_dims', placeholder="구분 기준을 선택하세요",
+                            help="예: 고객, CPS 순으로 고르면 고객별로 묶고 그 안에서 CPS별로 나눕니다. 순서를 바꾸려면 지우고 원하는 순서로 다시 고르세요.")
+    dims = [YM_DIMS[x] for x in picked]
+    if dims:
+        dim_label = ym_dim_label(dims)
+        folded = ym_fold(tidy, dims, col, year, 15)
+        diff, usable = ym_group_diff(folded, dims, col, cov, year)
+        fig = ym_driver_chart(diff, ym_dim_label(usable), year, span, scale, unit) if len(diff) else None
         if fig is not None: st.plotly_chart(fig, use_container_width=True, key='ym_fig_driver')
-    st.subheader(f"📌 {dim_label}별 연도 매출액")
-    st.markdown(ym_html(g_year, scale), unsafe_allow_html=True)
-    if show_months:
-        st.subheader(f"📌 {dim_label}별 월 매출액")
-        st.markdown(ym_html(ym_group_monthly(folded, dim, col, cov, year), scale), unsafe_allow_html=True)
+        st.subheader(f"📌 {dim_label}별 연도 매출액")
+        st.markdown(ym_html(ym_group_yearly(folded, dims, col, cov, year), scale), unsafe_allow_html=True)
+        if show_months:
+            st.subheader(f"📌 {dim_label}별 월 매출액")
+            st.markdown(ym_html(ym_group_monthly(folded, dims, col, cov, year), scale), unsafe_allow_html=True)
+    else:
+        st.info("구분 기준을 하나 이상 선택하면 구분별 표와 차트가 표시됩니다.")
 
-    comments = ym_commentary(tidy, col, cov, year, dim, dim_label, fmt)
+    comments = ym_commentary(tidy, col, cov, year, dims, fmt)
     if comments: comment_box.markdown(md("\n".join(f"- {c}" for c in comments)))
 
     # ---------- 정리 데이터 / 내보내기 ----------
     with st.expander(f"🗂️ 정리 데이터 보기 (연·월·구분별 {len(tidy):,}행)"):
         st.dataframe(tidy.assign(Year=tidy['Year'].astype(str), Month=[str(m) if m else '연간' for m in tidy['Month']]), use_container_width=True, hide_index=True)
-    tables = {'연도별': yearly, **({'월별_2개년': monthly} if show_months else {}), '구분별_연도': ym_group_yearly(tidy, dim, col, cov, year),
-              **({'구분별_월': ym_group_monthly(tidy, dim, col, cov, year)} if show_months else {})}
+    tables = {'연도별': yearly, **({'월별_2개년': monthly} if show_months else {})}
+    if dims:
+        tables['구분별_연도'] = ym_group_yearly(tidy, dims, col, cov, year)
+        if show_months: tables['구분별_월'] = ym_group_monthly(tidy, dims, col, cov, year)
     suffix = {'Rev. (€)': '', 'Rev. ($)': '_USD', 'Rev. ₩': '_KRW', "Q'ty": '_QTY'}[col]
     st.download_button("📊 엑셀 내려받기 (분석 표 + 차트 + 정리 데이터)", data=ym_excel(tables, tidy, comments, year, scale, unit, filters),
                        file_name=f"Yearly_Monthly_Sales_{year}{suffix}.xlsx", use_container_width=True, key='ym_download')
@@ -1955,7 +2031,7 @@ menu = st.sidebar.radio("메뉴", [MENU_FC, MENU_YM], key="menu")
 # 다른 메뉴에 가 있는 동안 화면에 없는 메뉴의 필터·보고 기준이 초기화되지 않도록 유지
 for _k in list(st.session_state.keys()):
     if (str(_k).startswith('flt_') or _k in ('measure', 'item_sel')) if menu == MENU_YM else \
-       (str(_k).startswith('ym_flt_') or _k in ('ym_measure', 'ym_year', 'ym_dim')):
+       (str(_k).startswith('ym_flt_') or _k in ('ym_measure', 'ym_year', 'ym_dims')):
         st.session_state[_k] = st.session_state[_k]
 uploaded_file = st.sidebar.file_uploader("월간 회의용 엑셀 데이터를 업로드하세요.", type=['xlsx', 'xlsm', 'xlsb', 'xls'], key="sales_uploader")
 
