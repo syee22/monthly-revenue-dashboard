@@ -1781,27 +1781,33 @@ def ym_yearly_chart(yearly, cov, year, scale, unit):
     v = yearly['매출액'] / scale
     x = [f"{i}<br>({m})" if cov[int(i[:-1])] != YM_ANNUAL and len(cov[int(i[:-1])]) < 12 else i for i, m in zip(yearly.index, yearly['실적 월'])]
     fig = go.Figure(go.Bar(x=x, y=v, marker_color=[YM_COL_CURR if i == f'{year}년' else YM_COL_PREV for i in yearly.index],
-                           text=ym_bar_labels(v, yearly['증감률']), textposition='outside', textfont=dict(size=12), cliponaxis=False, width=0.5,
-                           hovertemplate="%{x}: %{y:,.0f} " + unit + "<extra></extra>"))
-    fig.update_xaxes(type='category')
-    fig.update_yaxes(gridcolor='#e6e6e6', tickformat=',.0f', range=ym_bar_range(v))
-    return ym_layout(fig, f'연도별 매출액과 전년 대비 증감률 ({unit})', height=360)
+                           text=ym_bar_labels(v, yearly['증감률']), textposition='outside', textfont=dict(size=11), cliponaxis=False,
+                           width=0.85 if len(v) > 3 else 0.5, hovertemplate="%{x}: %{y:,.0f} " + unit + "<extra></extra>"))
+    fig.update_xaxes(type='category', tickangle=0, tickfont=dict(size=10))
+    fig.update_yaxes(gridcolor='#e6e6e6', showticklabels=False, range=ym_bar_range(v))
+    title = '연도별 매출액 및 증감율' if yearly['증감률'].notna().any() else '연도별 매출액'
+    return ym_layout(fig, f'{title} ({unit})', height=380).update_layout(margin=dict(l=5, r=5, t=50, b=40))
 
 def ym_monthly_chart(monthly, year, scale, unit):
+    """좁은 폭에서도 글자가 겹치지 않도록 전년 막대는 좁게(금액은 막대 안 세로), 기준 연도 막대는 넓게(금액·증감율은 막대 위) 그림"""
     x = [f'{m}월' for m in range(1, 13)]
-    fig, shown = go.Figure(), []
-    for y, color in [(year - 1, YM_COL_PREV), (year, YM_COL_CURR)]:
-        if f'{y}년' not in monthly.columns or monthly.loc[x, f'{y}년'].isna().all(): continue   # 전년 월별 자료가 없으면 기준 연도만
+    has = [f'{y}년' in monthly.columns and monthly.loc[x, f'{y}년'].notna().any() for y in (year - 1, year)]
+    two, fig, shown = all(has), go.Figure(), []
+    for y, color, ok in zip((year - 1, year), (YM_COL_PREV, YM_COL_CURR), has):
+        if not ok: continue      # 전년 월별 자료가 없으면 기준 연도만
         v = monthly.loc[x, f'{y}년'] / scale
-        rates = monthly.loc[x, '증감률'] if y == year and '증감률' in monthly.columns else None
-        fig.add_bar(x=x, y=v, name=f'{y}년', marker_color=color, text=ym_bar_labels(v, rates), textposition='outside', textfont=dict(size=11),
-                    cliponaxis=False, hovertemplate=f"{y}년 " + "%{x}: %{y:,.0f} " + unit + "<extra></extra>")
+        rates = monthly.loc[x, '증감률'] if y == year and two else None
+        prev = two and y != year
+        fig.add_bar(x=x, y=v, name=f'{y}년', marker_color=color, text=ym_bar_labels(v, rates), cliponaxis=False,
+                    hovertemplate=f"{y}년 " + "%{x}: %{y:,.0f} " + unit + "<extra></extra>",
+                    **(dict(textposition='inside', insidetextanchor='end', textangle=-90, constraintext='none', textfont=dict(size=11, color='#002060')) if prev
+                       else dict(textposition='outside', textfont=dict(size=11))),
+                    **(dict(offset=-0.47, width=0.31) if prev else dict(offset=-0.15, width=0.63) if two else dict(width=0.7)))
         shown.append(v)
-    fig.update_yaxes(gridcolor='#e6e6e6', tickformat=',.0f', range=ym_bar_range(pd.concat(shown)))
-    fig.update_layout(barmode='group', hovermode='x unified', showlegend=len(shown) > 1)
-    two = len(shown) > 1
-    ym_layout(fig, f"월별 매출액{f' {year - 1}년 vs' if two else ''} {year}년{'과 전년 같은 달 대비 증감률' if two else ''} ({unit})", height=380)
-    return fig.update_layout(bargap=0.1, bargroupgap=0.05)
+    fig.update_xaxes(type='category', tickangle=0)
+    fig.update_yaxes(gridcolor='#e6e6e6', showticklabels=False, range=ym_bar_range(pd.concat(shown)))
+    ym_layout(fig, f"월별 매출액{' 및 전년 동월 대비 증감율' if two else ''} ({unit})", height=380)
+    return fig.update_layout(hovermode='x unified', showlegend=True, margin=dict(l=5, r=5, t=50, b=40))
 
 def ym_driver_chart(diff, dim_label, year, span, scale, unit, max_n=20):
     d = diff / scale
@@ -2017,14 +2023,15 @@ def render_yearly_monthly_page(raw_df, info):
     comment_box = st.container()
 
     # ---------- 연도별 / 월별 ----------
-    st.plotly_chart(ym_yearly_chart(yearly, cov, year, scale, unit), use_container_width=True, key='ym_fig_year')
-    notes = ["막대 위 숫자는 매출액, 그 위 %는 전년 대비 증감률입니다." if yearly['증감률'].notna().any() else "막대 위 숫자는 매출액입니다."]
+    if show_months: c1, c2 = st.columns([1, 2])
+    else: c1 = st.container()
+    c1.plotly_chart(ym_yearly_chart(yearly, cov, year, scale, unit), use_container_width=True, key='ym_fig_year')
+    if show_months: c2.plotly_chart(ym_monthly_chart(monthly, year, scale, unit), use_container_width=True, key='ym_fig_month')
+    notes = ["막대 위 숫자는 매출액, 그 위 %는 전년 대비(월별은 전년 같은 달 대비) 증감율입니다." if yearly['증감률'].notna().any() else "막대 위 숫자는 매출액입니다."]
     for y in sorted(cov):      # 12개월끼리가 아닌 비교는 막대 숫자로 계산한 값과 다르므로 기준을 알려 줌
         b, _, b_span = ym_basis(cov, y)
-        if b and b_span not in ('연간', '1-12월'): notes.append(f"{y}년은 {b_span} 실적을 {y - 1}년 같은 기간과 비교한 증감률입니다.")
+        if b and b_span not in ('연간', '1-12월'): notes.append(f"{y}년은 {b_span} 실적을 {y - 1}년 같은 기간과 비교한 증감율입니다.")
     st.caption(" ".join(notes))
-    if show_months:
-        st.plotly_chart(ym_monthly_chart(monthly, year, scale, unit), use_container_width=True, key='ym_fig_month')
 
     # ---------- 구분별 ----------
     st.markdown("---")
